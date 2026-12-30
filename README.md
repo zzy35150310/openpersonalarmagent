@@ -34,6 +34,8 @@ python -m runtime.nodes.connector run
 
 工作台会列出所选 Agent 最近 8 项节点任务及排队、执行、完成、失败或结果未知状态。运行中节点失联时，任务不会自动重放；请先检查设备实际状态再决定是否重新发起操作。
 
+工作区检查点可以在工作台查看并恢复。恢复需要 Agent 的「修改文件」权限；每次恢复前都会保存当前状态作为安全检查点，因此恢复后仍能回到恢复操作前的文件状态。
+
 ## Skills
 
 Skills 是可选指令包，不需要插件运行时。内置 Skill 可在工作台「Skills」区按 Agent 启用；用户 Skills 放入 `skills/<skill-id>/skill.json` 和 `skills/<skill-id>/SKILL.md`。清单字段为 `id`、`name`、`description`、`required_permissions` 和 `entrypoint`（当前固定为 `SKILL.md`）。启用前必须授予所需权限；Skill 只提供工作指引，不会执行其中的代码，所有工具仍由执行层逐次检查权限。

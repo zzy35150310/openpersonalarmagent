@@ -15,13 +15,27 @@ def test_agent_permissions_files_and_checkpoint(tmp_path, monkeypatch):
         assert first_write.status_code == 200
         assert first_write.json()["checkpoint_id"]
         checkpoint_id = client.post(f"/api/agents/{agent_id}/checkpoints").json()["id"]
+        listed = client.get(f"/api/agents/{agent_id}/checkpoints").json()
+        assert any(item["id"] == checkpoint_id and item["file_count"] == 1 for item in listed)
         client.put(f"/api/agents/{agent_id}/files/note.txt", json={"content": "two\n"})
         assert "-one" in client.get(f"/api/agents/{agent_id}/files/note.txt").json()["content"] or client.get(f"/api/agents/{agent_id}/files/note.txt").status_code == 200
         restored = client.post(f"/api/agents/{agent_id}/checkpoints/{checkpoint_id}/restore")
         assert restored.status_code == 200
         assert restored.json()["safety_checkpoint_id"]
         assert client.get(f"/api/agents/{agent_id}/files/note.txt").json()["content"] == "one\n"
+        updated = client.get(f"/api/agents/{agent_id}/checkpoints").json()
+        assert any(item["id"] == restored.json()["safety_checkpoint_id"] and item["file_count"] == 1 for item in updated)
         assert client.get(f"/api/agents/{agent_id}/files/../../outside").status_code in (400, 404)
+
+
+def test_checkpoint_restore_requires_workspace_write_permission(tmp_path, monkeypatch):
+    monkeypatch.setattr("apps.server.opaa.main.ROOT", tmp_path)
+    monkeypatch.setattr("apps.server.opaa.main.DB_PATH", tmp_path / "state" / "opaa.db")
+    monkeypatch.setattr("apps.server.opaa.main.WORKSPACE_ROOT", tmp_path / "workspaces")
+    with TestClient(app) as client:
+        agent_id = client.post("/api/agents", json={"name": "read-only-restore"}).json()["id"]
+        checkpoint_id = client.post(f"/api/agents/{agent_id}/checkpoints").json()["id"]
+        assert client.post(f"/api/agents/{agent_id}/checkpoints/{checkpoint_id}/restore").status_code == 403
 
 
 def test_lifecycle_and_permission_denial(tmp_path, monkeypatch):

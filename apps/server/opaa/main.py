@@ -754,14 +754,24 @@ def checkpoint(agent_id: str) -> dict[str, str]:
     return {"id": create_checkpoint_record(agent_id), "created_at": now()}
 
 
+@app.get("/api/agents/{agent_id}/checkpoints")
+def list_checkpoints(agent_id: str) -> list[dict[str, Any]]:
+    agent_row(agent_id)
+    with connect() as db:
+        rows = db.execute("SELECT id,created_at,snapshot FROM checkpoints WHERE agent_id=? ORDER BY created_at DESC,id DESC LIMIT 50", (agent_id,)).fetchall()
+    return [{"id": row["id"], "created_at": row["created_at"], "file_count": len(json.loads(row["snapshot"]))} for row in rows]
+
+
 @app.post("/api/agents/{agent_id}/checkpoints/{checkpoint_id}/restore")
 async def restore_checkpoint(agent_id: str, checkpoint_id: str) -> dict[str, str]:
     row = agent_row(agent_id)
+    require_permission(agent_id, "workspace.write")
     with connect() as db:
         cp = db.execute("SELECT snapshot FROM checkpoints WHERE id=? AND agent_id=?", (checkpoint_id, agent_id)).fetchone()
     if cp is None:
         raise HTTPException(404, "Checkpoint not found")
     safety_checkpoint_id = create_checkpoint_record(agent_id)
+    await emit(agent_id, "workspace.checkpoint_created", {"checkpoint_id": safety_checkpoint_id, "reason": "before_restore"})
     base = WORKSPACE_ROOT / row["workspace"]
     snapshot = json.loads(cp[0])
     for path in list(base.rglob("*")):
@@ -771,7 +781,7 @@ async def restore_checkpoint(agent_id: str, checkpoint_id: str) -> dict[str, str
         target = workspace_path(agent_id, relative)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(bytes.fromhex(data))
-    await emit(agent_id, "workspace.checkpoint_restored", {"checkpoint_id": checkpoint_id})
+    await emit(agent_id, "workspace.checkpoint_restored", {"checkpoint_id": checkpoint_id, "safety_checkpoint_id": safety_checkpoint_id})
     return {"status": "restored", "checkpoint_id": checkpoint_id, "safety_checkpoint_id": safety_checkpoint_id}
 
 
