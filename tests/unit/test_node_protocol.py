@@ -95,3 +95,31 @@ def test_running_command_is_not_replayed_after_node_disconnect(tmp_path, monkeyp
         assert recovered["status"] == "interrupted"
         assert recovered["result"]["error"] == "execution_outcome_unknown"
         assert client.get(f"/api/nodes/{paired['node_id']}/tasks/next", headers=headers).json() is None
+
+
+def test_completed_node_command_can_restore_on_the_same_authorized_node(tmp_path, monkeypatch):
+    configure_state(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        agent = client.post("/api/agents", json={"name": "restore-agent", "node_preference": "local", "permissions": {"workspace.read": True, "workspace.write": True, "terminal.run": True}}).json()
+        code = client.post("/api/nodes/pairing-codes").json()["pairing_code"]
+        paired = client.post("/api/nodes/pair", json={"pairing_code": code, "report": {"node_type": "local", "operating_system": "darwin", "architecture": "arm64", "capabilities": ["sandbox.command", "workspace.restore"], "workspace_ids": [agent["workspace"]]}}).json()
+        command = client.post(f"/api/agents/{agent['id']}/node-tasks", json={"task_type": "command", "command": "write file"}).json()
+        headers = {"X-Node-Token": paired["node_token"]}
+        claimed = client.get(f"/api/nodes/{paired['node_id']}/tasks/next", headers=headers).json()
+        checkpoint_id = "01234567-89ab-cdef-0123-456789abcdef"
+        result = client.post(f"/api/nodes/{paired['node_id']}/tasks/{claimed['task_id']}/result", headers=headers, json={"status": "completed", "result": {"checkpoint_id": checkpoint_id, "file_changes": [{"path": "note.txt", "diff": "+changed", "checkpoint_id": checkpoint_id}]}})
+        assert result.status_code == 200
+        restore = client.post(f"/api/agents/{agent['id']}/node-tasks/{command['task_id']}/restore")
+        assert restore.status_code == 200
+        assert restore.json()["task_type"] == "restore"
+        assert restore.json()["node_id"] == paired["node_id"]
+        assert restore.json()["required_capabilities"] == ["workspace.restore"]
+        restore_task = client.get(f"/api/nodes/{paired['node_id']}/tasks/next", headers=headers).json()
+        assert restore_task["instruction"] == checkpoint_id
+
+
+def test_node_checkpoint_restore_requires_workspace_write(tmp_path, monkeypatch):
+    configure_state(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        agent = client.post("/api/agents", json={"name": "read-only-node"}).json()
+        assert client.post(f"/api/agents/{agent['id']}/node-tasks/missing/restore").status_code == 403

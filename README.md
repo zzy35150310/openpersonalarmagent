@@ -38,6 +38,8 @@ python -m runtime.nodes.connector run
 
 Agent 通过工作区写入工具修改文本文件时，执行事件会记录文件路径、统一差异（unified diff）和前置检查点；在工作台点击「查看 Diff」可展开修改内容。
 
+节点上的终端命令会在节点本地授权工作区创建最多 128 MiB 的快照，并返回文件差异。最近节点任务中可查看 Diff，或将恢复任务发回原节点；恢复同样先保存节点当前状态。节点快照保存在连接器凭据文件旁的 `checkpoints/` 目录，与服务端工作区检查点分开管理。
+
 ## Skills
 
 Skills 是可选指令包，不需要插件运行时。内置 Skill 可在工作台「Skills」区按 Agent 启用；用户 Skills 放入 `skills/<skill-id>/skill.json` 和 `skills/<skill-id>/SKILL.md`。清单字段为 `id`、`name`、`description`、`required_permissions` 和 `entrypoint`（当前固定为 `SKILL.md`）。启用前必须授予所需权限；Skill 只提供工作指引，不会执行其中的代码，所有工具仍由执行层逐次检查权限。

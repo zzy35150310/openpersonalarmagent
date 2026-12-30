@@ -17,6 +17,7 @@ import httpx
 
 from runtime.sandbox.docker import DockerSandbox
 from runtime.nodes.desktop import DesktopUnavailable, desktop_available, perform_desktop_action
+from runtime.nodes.workspace_snapshots import checkpoint_workspace, file_changes, read_workspace, restore_workspace
 
 
 def memory_mb() -> int:
@@ -66,7 +67,7 @@ def parse_workspace(value: str) -> tuple[str, Path]:
 def pair(args: argparse.Namespace) -> None:
     bindings = dict(args.workspace)
     docker_ready = docker_available()
-    capabilities = (["sandbox.command"] if bindings and docker_ready else []) + (["desktop.control", "desktop.view"] if args.node_type == "local" and desktop_available() else [])
+    capabilities = (["workspace.restore"] if bindings else []) + (["sandbox.command"] if bindings and docker_ready else []) + (["desktop.control", "desktop.view"] if args.node_type == "local" and desktop_available() else [])
     report = {
         "node_type": args.node_type,
         "operating_system": platform.system().lower(),
@@ -84,7 +85,7 @@ def pair(args: argparse.Namespace) -> None:
         response = client.post(args.server.rstrip("/") + "/api/nodes/pair", json={"pairing_code": args.code, "report": report})
         response.raise_for_status()
         paired = response.json()
-    state = {"server": args.server.rstrip("/"), **paired, "workspaces": {key: str(value) for key, value in bindings.items()}, "node_type": args.node_type}
+    state = {"server": args.server.rstrip("/"), **paired, "workspaces": {key: str(value) for key, value in bindings.items()}, "node_type": args.node_type, "checkpoint_root": str(args.state_file.expanduser().resolve().parent / "checkpoints")}
     save_state(args.state_file, state)
     print(f"节点已配对：{paired['node_id']}")
     if not capabilities:
@@ -93,7 +94,7 @@ def pair(args: argparse.Namespace) -> None:
 
 
 async def heartbeat(client: httpx.AsyncClient, state: dict[str, Any], status: str) -> None:
-    capabilities = (["sandbox.command"] if state["workspaces"] and docker_available() else []) + (["desktop.control", "desktop.view"] if state["node_type"] == "local" and desktop_available() else [])
+    capabilities = (["workspace.restore"] if state["workspaces"] else []) + (["sandbox.command"] if state["workspaces"] and docker_available() else []) + (["desktop.control", "desktop.view"] if state["node_type"] == "local" and desktop_available() else [])
     body = {"report": {"node_type": state["node_type"], "operating_system": platform.system().lower(), "architecture": platform.machine(), "cpu": os.cpu_count() or 0, "memory_mb": memory_mb(), "capabilities": capabilities, "workspace_ids": list(state["workspaces"]), "status": status}}
     await client.post(f"{state['server']}/api/nodes/{state['node_id']}/heartbeat", headers={"X-Node-Token": state["node_token"]}, json=body)
 
@@ -102,19 +103,35 @@ async def process_task(client: httpx.AsyncClient, state: dict[str, Any], task: d
     node_id = state["node_id"]
     token_header = {"X-Node-Token": state["node_token"]}
     task_id = task["task_id"]
+    task_checkpoint_id = None
+    workspace_before: dict[str, bytes] | None = None
     try:
         if task.get("task_type") == "command":
             workspace_id = task.get("workspace_id")
             workspace = state["workspaces"].get(workspace_id)
             if not workspace:
                 raise PermissionError("任务工作区未在配对时授权给此节点")
+            workspace_path = Path(workspace)
+            checkpoint_root = Path(state.get("checkpoint_root", Path.home() / ".config" / "opaa" / "checkpoints"))
+            workspace_before = read_workspace(workspace_path)
+            task_checkpoint_id = checkpoint_workspace(workspace_path, checkpoint_root)
             await client.post(f"{state['server']}/api/nodes/{node_id}/tasks/{task_id}/events", headers=token_header, json={"kind": "log", "payload": {"message": "命令已交给本机 Docker 沙盒"}})
-            run = asyncio.create_task(asyncio.to_thread(DockerSandbox().run, Path(workspace), task["command"], task["network"], task["timeout"]))
+            run = asyncio.create_task(asyncio.to_thread(DockerSandbox().run, workspace_path, task["command"], task["network"], task["timeout"]))
             while not run.done():
                 await heartbeat(client, state, "busy")
                 await asyncio.wait({run}, timeout=15)
             result = await run
+            workspace_after = read_workspace(workspace_path)
+            result.update({"checkpoint_id": task_checkpoint_id, "file_changes": file_changes(workspace_before, workspace_after, task_checkpoint_id)})
             payload = {"status": "completed" if result["exit_code"] == 0 else "failed", "result": result}
+        elif task.get("task_type") == "restore":
+            workspace_id = task.get("workspace_id")
+            workspace = state["workspaces"].get(workspace_id)
+            if not workspace:
+                raise PermissionError("恢复工作区未在配对时授权给此节点")
+            checkpoint_root = Path(state.get("checkpoint_root", Path.home() / ".config" / "opaa" / "checkpoints"))
+            task_checkpoint_id, changes = restore_workspace(Path(workspace), checkpoint_root, task["instruction"])
+            payload = {"status": "completed", "result": {"checkpoint_id": task_checkpoint_id, "file_changes": changes}}
         elif task.get("task_type") == "desktop":
             action = json.loads(task["instruction"])
             await client.post(f"{state['server']}/api/nodes/{node_id}/tasks/{task_id}/events", headers=token_header, json={"kind": "log", "payload": {"message": f"执行本地桌面操作：{action['action']}"}})
@@ -123,13 +140,22 @@ async def process_task(client: httpx.AsyncClient, state: dict[str, Any], task: d
         else:
             raise ValueError("当前节点连接器不支持此任务类型")
     except Exception as exc:
-        payload = {"status": "failed", "result": {"error": type(exc).__name__, "message": str(exc)}}
+        result = {"error": type(exc).__name__, "message": str(exc)}
+        if task_checkpoint_id and workspace_before is not None:
+            try:
+                workspace_id = task.get("workspace_id")
+                workspace_after = read_workspace(Path(state["workspaces"][workspace_id]))
+                result.update({"checkpoint_id": task_checkpoint_id, "file_changes": file_changes(workspace_before, workspace_after, task_checkpoint_id)})
+            except Exception:
+                pass
+        payload = {"status": "failed", "result": result}
     response = await client.post(f"{state['server']}/api/nodes/{node_id}/tasks/{task_id}/result", headers=token_header, json=payload)
     response.raise_for_status()
 
 
 async def run_connector(state_file: Path, poll_interval: float) -> None:
     state = read_state(state_file)
+    state.setdefault("checkpoint_root", str(state_file.expanduser().resolve().parent / "checkpoints"))
     timeout = httpx.Timeout(20, connect=10)
     async with httpx.AsyncClient(timeout=timeout) as client:
         while True:

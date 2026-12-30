@@ -30,7 +30,7 @@ class NodeHeartbeat(BaseModel):
 
 class NodeTaskCreate(BaseModel):
     instruction: str | None = Field(default=None, max_length=20_000)
-    task_type: Literal["instruction", "command", "desktop"] = "instruction"
+    task_type: Literal["instruction", "command", "desktop", "restore"] = "instruction"
     workspace_id: str | None = None
     command: str | None = Field(default=None, max_length=4_000)
     network: bool = False

@@ -22,6 +22,7 @@ from core.model_gateway.adapters import decode_responses_message, response_tool_
 from core.model_gateway.catalog import PROVIDER_CATALOG, public_catalog
 from packages.protocol.node import NodeHeartbeat, NodeReport, NodeTaskCreate, NodeTaskEvent, NodeTaskResult, PairRequest
 from runtime.nodes.registry import choose_node, is_fresh, new_node_token, new_pairing_code, token_hash, token_matches
+from runtime.nodes.workspace_snapshots import file_changes as node_file_changes, read_workspace as read_node_workspace
 from runtime.sandbox.docker import DockerSandbox, SandboxUnavailable
 
 ROOT = Path(os.getenv("OPAA_DATA_DIR", ".")).resolve()
@@ -286,7 +287,7 @@ def public_node_task(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-async def create_node_task_record(agent_id: str, body: NodeTaskCreate) -> sqlite3.Row:
+async def create_node_task_record(agent_id: str, body: NodeTaskCreate, target_node_id: str | None = None) -> sqlite3.Row:
     agent = agent_row(agent_id)
     if body.task_type == "command":
         require_permission(agent_id, "terminal.run")
@@ -300,6 +301,12 @@ async def create_node_task_record(agent_id: str, body: NodeTaskCreate) -> sqlite
             required.append("sandbox.command")
         if body.network and "network.access" not in required:
             required.append("network.access")
+    elif body.task_type == "restore":
+        require_permission(agent_id, "workspace.write")
+        if not body.instruction:
+            raise HTTPException(422, "Restore task requires a local checkpoint ID")
+        workspace_id = body.workspace_id or agent["workspace"]
+        required = ["workspace.restore"]
     elif body.task_type == "desktop":
         try:
             action = DesktopAction.model_validate_json(body.instruction or "{}")
@@ -335,6 +342,8 @@ async def create_node_task_record(agent_id: str, body: NodeTaskCreate) -> sqlite
         data["decoded_metadata"] = json.loads(row["metadata"])
         if not is_fresh(row["updated_at"]):
             continue
+        if target_node_id and row["id"] != target_node_id:
+            continue
         if workspace_id and workspace_id not in data["decoded_metadata"].get("workspace_ids", []):
             continue
         nodes.append(data)
@@ -345,9 +354,6 @@ async def create_node_task_record(agent_id: str, body: NodeTaskCreate) -> sqlite
         raise HTTPException(503, "No connected node matches the requested type, workspace and capabilities")
     task_id = str(uuid.uuid4())
     current = now()
-    if body.task_type == "command":
-        checkpoint_id = create_checkpoint_record(agent_id)
-        await emit(agent_id, "workspace.checkpoint_created", {"checkpoint_id": checkpoint_id, "reason": "before_node_command"})
     with connect() as db:
         db.execute(
             "INSERT INTO node_tasks(id,agent_id,node_id,preferred_node,required_capabilities,instruction,status,attempts,result,created_at,updated_at,task_type,workspace_id,command,network,timeout) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -366,8 +372,11 @@ async def execute_sandbox_command(agent_id: str, command: str, network: bool, ti
     except HTTPException as exc:
         if exc.status_code != 503 or agent["node_preference"] != "auto":
             raise
+        workspace = WORKSPACE_ROOT / agent["workspace"]
         checkpoint_id = create_checkpoint_record(agent_id)
-        result = DockerSandbox().run(WORKSPACE_ROOT / agent["workspace"], command, network, timeout)
+        before = read_node_workspace(workspace)
+        result = DockerSandbox().run(workspace, command, network, timeout)
+        result["file_changes"] = node_file_changes(before, read_node_workspace(workspace), checkpoint_id)
         result["checkpoint_id"] = checkpoint_id
         return result
     task_id = task_row["id"]
@@ -714,9 +723,13 @@ async def chat(agent_id: str, body: ChatRequest) -> dict[str, Any]:
                     save_message(agent_id, "tool", tool_result, {"tool_call_id": call_id})
                     await emit(agent_id, "tool.finished", {"name": tool_name, "error": result_data.get("error")})
                     if result_data.get("checkpoint_id"):
-                        await emit(agent_id, "workspace.checkpoint_created", {"checkpoint_id": result_data["checkpoint_id"], "reason": "before_tool_mutation"})
+                        checkpoint_kind = "workspace.node_checkpoint_created" if result_data.get("task_id") else "workspace.checkpoint_created"
+                        await emit(agent_id, checkpoint_kind, {"checkpoint_id": result_data["checkpoint_id"], "task_id": result_data.get("task_id"), "reason": "before_tool_mutation"})
                     if tool_name == "workspace_write" and not result_data.get("error"):
                         await emit(agent_id, "workspace.file_changed", {"path": result_data.get("path"), "diff": result_data.get("diff"), "checkpoint_id": result_data.get("checkpoint_id")})
+                    if tool_name == "sandbox_command" and not result_data.get("task_id"):
+                        for change in result_data.get("file_changes", [])[:100]:
+                            await emit(agent_id, "workspace.file_changed", change)
             raise HTTPException(502, "Agent tool-call limit reached")
     except HTTPException:
         raise
@@ -795,6 +808,9 @@ async def run_command(agent_id: str, body: CommandRequest) -> dict[str, Any]:
     except SandboxUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
     await emit(agent_id, "sandbox.command_finished", {"exit_code": result["exit_code"]})
+    if not result.get("task_id"):
+        for change in result.get("file_changes", [])[:100]:
+            await emit(agent_id, "workspace.file_changed", change)
     return result
 
 
@@ -880,6 +896,23 @@ def list_agent_node_tasks(agent_id: str) -> list[dict[str, Any]]:
     return [public_node_task(row) for row in rows]
 
 
+@app.post("/api/agents/{agent_id}/node-tasks/{task_id}/restore")
+async def restore_node_task_workspace(agent_id: str, task_id: str) -> dict[str, Any]:
+    agent_row(agent_id)
+    require_permission(agent_id, "workspace.write")
+    with connect() as db:
+        source = db.execute("SELECT t.*,n.kind AS node_type FROM node_tasks t LEFT JOIN nodes n ON n.id=t.node_id WHERE t.id=? AND t.agent_id=?", (task_id, agent_id)).fetchone()
+    if source is None:
+        raise HTTPException(404, "Node task not found")
+    result = json.loads(source["result"] or "{}")
+    local_checkpoint_id = result.get("checkpoint_id")
+    if source["task_type"] not in {"command", "restore"} or not local_checkpoint_id or not source["node_id"]:
+        raise HTTPException(409, "This task has no restorable node checkpoint")
+    body = NodeTaskCreate(task_type="restore", instruction=local_checkpoint_id, workspace_id=source["workspace_id"], node_preference=source["node_type"] or "local", required_capabilities=["workspace.restore"])
+    created = await create_node_task_record(agent_id, body, target_node_id=source["node_id"])
+    return public_node_task(created)
+
+
 @app.get("/api/nodes/{node_id}/tasks/next")
 async def next_node_task(node_id: str, x_node_token: str | None = Header(default=None)) -> dict[str, Any] | None:
     authenticate_node(node_id, x_node_token)
@@ -930,13 +963,22 @@ async def node_task_event(node_id: str, task_id: str, body: NodeTaskEvent, x_nod
 @app.post("/api/nodes/{node_id}/tasks/{task_id}/result")
 async def finish_node_task(node_id: str, task_id: str, body: NodeTaskResult, x_node_token: str | None = Header(default=None)) -> dict[str, str]:
     authenticate_node(node_id, x_node_token)
+    serialized_result = json.dumps(body.result, ensure_ascii=False)
+    if len(serialized_result.encode("utf-8")) > 8 * 1024 * 1024:
+        raise HTTPException(413, "Node task result exceeds 8 MiB limit")
     with connect() as db:
-        task = db.execute("SELECT agent_id FROM node_tasks WHERE id=? AND node_id=? AND status='running'", (task_id, node_id)).fetchone()
+        task = db.execute("SELECT agent_id,task_type FROM node_tasks WHERE id=? AND node_id=? AND status='running'", (task_id, node_id)).fetchone()
         if task is None:
             raise HTTPException(404, "Running node task not found")
-        db.execute("UPDATE node_tasks SET status=?,result=?,updated_at=? WHERE id=?", (body.status, json.dumps(body.result), now(), task_id))
+        db.execute("UPDATE node_tasks SET status=?,result=?,updated_at=? WHERE id=?", (body.status, serialized_result, now(), task_id))
         db.execute("UPDATE nodes SET status='online',updated_at=? WHERE id=?", (now(), node_id))
     await emit(task["agent_id"], f"node_task.{body.status}", {"task_id": task_id, "node_id": node_id})
+    checkpoint_id = body.result.get("checkpoint_id")
+    if checkpoint_id:
+        await emit(task["agent_id"], "workspace.node_checkpoint_created", {"checkpoint_id": checkpoint_id, "task_id": task_id, "reason": f"before_node_{task['task_type']}"})
+    for change in body.result.get("file_changes", [])[:100]:
+        if isinstance(change, dict) and isinstance(change.get("path"), str):
+            await emit(task["agent_id"], "workspace.file_changed", {**change, "task_id": task_id})
     return {"task_id": task_id, "status": body.status}
 
 
