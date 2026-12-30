@@ -16,7 +16,7 @@ from typing import Any
 import httpx
 
 from runtime.sandbox.docker import DockerSandbox
-from runtime.nodes.desktop import DesktopUnavailable, desktop_available, perform_desktop_action
+from runtime.nodes.desktop import DesktopUnavailable, desktop_status, perform_desktop_action
 from runtime.nodes.workspace_snapshots import checkpoint_workspace, file_changes, read_workspace, restore_workspace
 
 
@@ -67,7 +67,8 @@ def parse_workspace(value: str) -> tuple[str, Path]:
 def pair(args: argparse.Namespace) -> None:
     bindings = dict(args.workspace)
     docker_ready = docker_available()
-    capabilities = (["workspace.restore"] if bindings else []) + (["sandbox.command"] if bindings and docker_ready else []) + (["desktop.control", "desktop.view"] if args.node_type == "local" and desktop_available() else [])
+    desktop_report = desktop_status() if args.node_type == "local" else "仅 Local Node 支持桌面操作"
+    capabilities = (["workspace.restore"] if bindings else []) + (["sandbox.command"] if bindings and docker_ready else []) + (["desktop.control", "desktop.view"] if desktop_report.startswith("桌面依赖与图形会话基础检测通过") else [])
     report = {
         "node_type": args.node_type,
         "operating_system": platform.system().lower(),
@@ -78,6 +79,7 @@ def pair(args: argparse.Namespace) -> None:
         "runtimes": ["python", *(["docker"] if docker_ready else [])],
         "tools": ["docker"] if docker_ready else [],
         "capabilities": capabilities,
+        "desktop_status": desktop_report,
         "workspace_ids": list(bindings),
         "status": "online",
     }
@@ -88,14 +90,17 @@ def pair(args: argparse.Namespace) -> None:
     state = {"server": args.server.rstrip("/"), **paired, "workspaces": {key: str(value) for key, value in bindings.items()}, "node_type": args.node_type, "checkpoint_root": str(args.state_file.expanduser().resolve().parent / "checkpoints")}
     save_state(args.state_file, state)
     print(f"节点已配对：{paired['node_id']}")
-    if not capabilities:
-        print("此节点尚未报告沙盒命令能力；请启动 Docker，并重新配对或更新节点能力。", file=sys.stderr)
+    if args.node_type == "local":
+        print(f"桌面能力：{desktop_report}")
+    if bindings and not docker_ready:
+        print("沙盒命令能力尚不可用；请启动 Docker，节点会在后续心跳中更新能力。", file=sys.stderr)
     print(f"本地凭据已保存到：{args.state_file}")
 
 
 async def heartbeat(client: httpx.AsyncClient, state: dict[str, Any], status: str) -> None:
-    capabilities = (["workspace.restore"] if state["workspaces"] else []) + (["sandbox.command"] if state["workspaces"] and docker_available() else []) + (["desktop.control", "desktop.view"] if state["node_type"] == "local" and desktop_available() else [])
-    body = {"report": {"node_type": state["node_type"], "operating_system": platform.system().lower(), "architecture": platform.machine(), "cpu": os.cpu_count() or 0, "memory_mb": memory_mb(), "capabilities": capabilities, "workspace_ids": list(state["workspaces"]), "status": status}}
+    desktop_report = desktop_status() if state["node_type"] == "local" else "仅 Local Node 支持桌面操作"
+    capabilities = (["workspace.restore"] if state["workspaces"] else []) + (["sandbox.command"] if state["workspaces"] and docker_available() else []) + (["desktop.control", "desktop.view"] if desktop_report.startswith("桌面依赖与图形会话基础检测通过") else [])
+    body = {"report": {"node_type": state["node_type"], "operating_system": platform.system().lower(), "architecture": platform.machine(), "cpu": os.cpu_count() or 0, "memory_mb": memory_mb(), "capabilities": capabilities, "desktop_status": desktop_report, "workspace_ids": list(state["workspaces"]), "status": status}}
     await client.post(f"{state['server']}/api/nodes/{state['node_id']}/heartbeat", headers={"X-Node-Token": state["node_token"]}, json=body)
 
 

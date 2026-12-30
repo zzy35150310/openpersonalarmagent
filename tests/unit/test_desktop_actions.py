@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from fastapi.testclient import TestClient
 
 from apps.server.opaa.main import app
+from runtime.nodes import desktop
 from runtime.nodes.desktop import perform_desktop_action
 
 
@@ -66,6 +67,15 @@ def test_desktop_backend_limits_actions_and_encodes_screenshot(monkeypatch):
     assert calls[-1] == ("hotkey", ("ctrl", "l"))
 
 
+def test_desktop_status_explains_runtime_readiness(monkeypatch):
+    monkeypatch.setattr(desktop, "_backend", lambda: SimpleNamespace(size=lambda: (4, 3)))
+    assert desktop.desktop_available()
+    assert "基础检测通过" in desktop.desktop_status()
+    monkeypatch.setattr(desktop, "_backend", lambda: SimpleNamespace(size=lambda: (0, 0)))
+    assert not desktop.desktop_available()
+    assert desktop.desktop_status() == "图形会话没有可用屏幕"
+
+
 def test_desktop_permission_is_enforced_and_routes_only_to_local(tmp_path, monkeypatch):
     monkeypatch.setattr("apps.server.opaa.main.ROOT", tmp_path)
     monkeypatch.setattr("apps.server.opaa.main.DB_PATH", tmp_path / "state" / "opaa.db")
@@ -77,7 +87,9 @@ def test_desktop_permission_is_enforced_and_routes_only_to_local(tmp_path, monke
 
         agent = client.post("/api/agents", json={"name": "desktop-agent", "node_preference": "cloud", "permissions": {"workspace.read": True, "desktop.view": True, "desktop.control": True}}).json()
         code = client.post("/api/nodes/pairing-codes").json()["pairing_code"]
-        paired = client.post("/api/nodes/pair", json={"pairing_code": code, "report": {"node_type": "local", "operating_system": "darwin", "architecture": "arm64", "capabilities": ["desktop.view", "desktop.control"], "workspace_ids": [agent["workspace"]]}}).json()
+        paired = client.post("/api/nodes/pair", json={"pairing_code": code, "report": {"node_type": "local", "operating_system": "darwin", "architecture": "arm64", "capabilities": ["desktop.view", "desktop.control"], "desktop_status": "桌面依赖与图形会话基础检测通过", "workspace_ids": [agent["workspace"]]}}).json()
+        listed = client.get("/api/nodes").json()
+        assert listed[0]["desktop_status"] == "桌面依赖与图形会话基础检测通过"
         created = client.post(f"/api/agents/{agent['id']}/node-tasks", json={"task_type": "desktop", "instruction": json.dumps({"action": "scroll", "x": 20, "y": 10, "amount": -3})})
         assert created.status_code == 200
         assert created.json()["node_preference"] == "local"

@@ -14,18 +14,29 @@ class DesktopUnavailable(RuntimeError):
 def _backend() -> Any:
     try:
         import pyautogui
-    except (ImportError, RuntimeError) as exc:
-        raise DesktopUnavailable("本地桌面能力不可用；请安装桌面扩展并确认系统图形会话权限") from exc
+    except ImportError as exc:
+        raise DesktopUnavailable("未安装桌面依赖；在运行 Local Node 的 Python 环境执行 pip install -e '.[desktop]'") from exc
+    except RuntimeError as exc:
+        raise DesktopUnavailable("桌面依赖启动失败；请检查本机图形会话") from exc
     return pyautogui
 
 
 def desktop_available() -> bool:
+    return desktop_status().startswith("桌面依赖与图形会话基础检测通过")
+
+
+def desktop_status() -> str:
     try:
         backend = _backend()
-        backend.size()
-        return True
-    except Exception:
-        return False
+    except DesktopUnavailable as exc:
+        return str(exc)
+    try:
+        width, height = backend.size()
+        if width <= 0 or height <= 0:
+            return "图形会话没有可用屏幕"
+    except Exception as exc:
+        return f"无法访问图形会话：{type(exc).__name__}"
+    return "桌面依赖与图形会话基础检测通过；系统辅助功能和屏幕录制权限需在实际操作时确认"
 
 
 def perform_desktop_action(action: dict[str, Any]) -> dict[str, Any]:

@@ -15,6 +15,7 @@ class NodeReport(BaseModel):
     runtimes: list[str] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
     capabilities: list[str] = Field(default_factory=list)
+    desktop_status: str | None = Field(default=None, max_length=300)
     workspace_ids: list[str] = Field(default_factory=list)
     status: Literal["online", "offline", "busy"] = "online"
 
