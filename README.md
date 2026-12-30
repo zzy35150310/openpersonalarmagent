@@ -37,3 +37,9 @@ python -m runtime.nodes.connector run
 ## Skills
 
 Skills 是可选指令包，不需要插件运行时。内置 Skill 可在工作台「Skills」区按 Agent 启用；用户 Skills 放入 `skills/<skill-id>/skill.json` 和 `skills/<skill-id>/SKILL.md`。清单字段为 `id`、`name`、`description`、`required_permissions` 和 `entrypoint`（当前固定为 `SKILL.md`）。启用前必须授予所需权限；Skill 只提供工作指引，不会执行其中的代码，所有工具仍由执行层逐次检查权限。
+
+## MCP
+
+MCP 可按 Agent 添加本地标准输入输出服务。先在权限区分别启用「管理 MCP 服务」和「调用 MCP 工具」，然后填写服务名、可执行命令、参数 JSON，以及可选的子进程环境变量映射。映射只保存环境变量名，不保存密钥值；例如 `{"API_KEY":"OPAA_MCP_API_KEY"}` 会把服务进程环境中的 `OPAA_MCP_API_KEY` 传给子进程并命名为 `API_KEY`。OPAA 不经过 shell 启动命令，添加时会启动配置的服务做连接检查。
+
+MCP 服务由用户明确选择，按 Agent 保存配置；每次聊天期间只为该 Agent 建立服务会话，工具调用逐次检查 `mcp.call`。只添加信任的服务命令。当前支持本地标准输入输出传输，不包含远程 HTTP MCP、工具审批队列或强制 MCP 子进程沙盒；服务子进程仍以 OPAA 服务账户运行。

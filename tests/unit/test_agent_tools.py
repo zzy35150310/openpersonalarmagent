@@ -121,3 +121,77 @@ def test_chat_passes_local_screenshot_as_visual_input(tmp_path, monkeypatch):
         assert image_message["content"][-1]["image_url"]["url"].endswith("cG5n")
         tool_message = next(message for message in sent if message.get("role") == "tool")
         assert "image_available_to_model" in tool_message["content"]
+
+
+def test_mcp_server_permissions_and_tool_call_flow(tmp_path, monkeypatch):
+    monkeypatch.setattr("apps.server.opaa.main.ROOT", tmp_path)
+    monkeypatch.setattr("apps.server.opaa.main.DB_PATH", tmp_path / "state" / "opaa.db")
+    monkeypatch.setattr("apps.server.opaa.main.WORKSPACE_ROOT", tmp_path / "workspaces")
+
+    async def fake_list(_server):
+        return [{"name": "lookup", "description": "Search the test index", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}]
+
+    async def fake_call(_server, name, arguments):
+        assert name == "lookup"
+        return {"content": [{"type": "text", "text": f"found: {arguments['query']}"}]}
+
+    class FakeMCP:
+        def __init__(self, _server): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_): return None
+        async def request(self, method, params):
+            if method == "tools/list":
+                return {"tools": [{"name": "lookup", "description": "Search the test index", "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]}}]}
+            return await fake_call(None, params["name"], params["arguments"])
+
+    monkeypatch.setattr("apps.server.opaa.main.list_mcp_tools", fake_list)
+    monkeypatch.setattr("apps.server.opaa.main.MCPStdioSession", FakeMCP)
+    requests = []
+
+    class FakeResponse:
+        def __init__(self, data): self.data = data
+        def raise_for_status(self): return None
+        def json(self): return self.data
+
+    class FakeClient:
+        def __init__(self, **_kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_): return None
+        async def post(self, _url, **kwargs):
+            requests.append(kwargs["json"])
+            mcp_tools = [tool for tool in requests[-1].get("tools", []) if tool["function"]["name"].startswith("mcp_")]
+            if mcp_tools and not any(message.get("role") == "tool" for message in requests[-1].get("messages", [])):
+                tool_name = mcp_tools[0]["function"]["name"]
+                data = {"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [{"id": "mcp-call", "type": "function", "function": {"name": tool_name, "arguments": json.dumps({"query": "weather"})}}]}}]}
+            else:
+                data = {"choices": [{"message": {"role": "assistant", "content": "找到结果。"}}]}
+            return FakeResponse(data)
+
+    monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", FakeClient)
+    with TestClient(app) as client:
+        denied = client.post("/api/agents", json={"name": "mcp-denied"}).json()
+        assert client.get(f"/api/agents/{denied['id']}/mcp/servers").status_code == 403
+
+        agent = client.post("/api/agents", json={"name": "mcp-agent", "permissions": {"workspace.read": True, "mcp.configure": True, "mcp.call": True}}).json()
+        configured = client.post(f"/api/agents/{agent['id']}/mcp/servers", json={"name": "Test tools", "command": "python", "args": ["-c", "server"], "env_refs": {"API_KEY": "OPAA_TEST_API_KEY"}})
+        assert configured.status_code == 200
+        assert configured.json()["tool_names"] == ["lookup"]
+        listed = client.get(f"/api/agents/{agent['id']}/mcp/servers").json()
+        assert listed[0]["environment_keys"] == ["API_KEY"]
+        assert "OPAA_TEST_API_KEY" not in json.dumps(listed)
+
+        provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "test-key", "model": "test-model", "capabilities": ["chat", "tool_calls"]}).json()
+        client.post(f"/api/agents/{agent['id']}/lifecycle/start")
+        reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "查找天气", "provider_id": provider["provider_id"]})
+        assert reply.status_code == 200
+        assert reply.json()["content"] == "找到结果。"
+        tool_result = next(message for message in requests[1]["messages"] if message.get("role") == "tool")
+        assert "found: weather" in tool_result["content"]
+
+        no_call = client.post("/api/agents", json={"name": "mcp-config-only", "permissions": {"workspace.read": True, "mcp.configure": True, "mcp.call": False}}).json()
+        added = client.post(f"/api/agents/{no_call['id']}/mcp/servers", json={"name": "Test tools", "command": "python", "args": ["-c", "server"]})
+        assert added.status_code == 200
+        client.post(f"/api/agents/{no_call['id']}/lifecycle/start")
+        denied_call = client.post(f"/api/agents/{no_call['id']}/chat", json={"message": "查找天气", "provider_id": provider["provider_id"]})
+        assert denied_call.status_code == 200
+        assert not any(tool["function"]["name"].startswith("mcp_") for tool in requests[-1].get("tools", []))
