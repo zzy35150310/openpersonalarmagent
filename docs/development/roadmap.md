@@ -12,6 +12,7 @@
 - Local Node 可选桌面扩展支持屏幕截图、坐标点击、文字输入和有限按键；分别受 `desktop.view` 与 `desktop.control` 权限保护。
 - 工作台展示最近 8 项节点任务状态；已开始任务遇节点失联时标为结果未知，不自动重放。
 - 工作区检查点可列出并从 Web 工作台恢复；恢复要求 `workspace.write`，恢复前创建可再次回滚的安全检查点。
+- 工作区写入事件携带文件路径、unified diff 与前置检查点，可在工作台展开查看。
 - Skills 使用声明式 `skill.json` 与 `SKILL.md`；按 Agent 启用，启用前核对权限，内容只作为指令注入对话，不执行 Skill 文件代码。
 - MCP 支持按 Agent 配置本地标准输入输出服务；自动发现工具、复用单次聊天会话并逐次检查 `mcp.call`，服务管理单独要求 `mcp.configure`。
 - Python Node 连接器支持在显式映射的工作区通过 Docker 沙盒执行命令任务。
