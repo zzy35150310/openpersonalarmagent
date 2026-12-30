@@ -1,0 +1,93 @@
+"""Agent 内置工具声明与受控执行。"""
+
+from __future__ import annotations
+
+import difflib
+from pathlib import Path
+from typing import Any, Callable
+
+from runtime.sandbox.docker import DockerSandbox, SandboxUnavailable
+
+
+TOOL_DEFINITIONS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "workspace_read",
+            "description": "读取 Agent 已授权工作区中的文本文件。",
+            "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"], "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "workspace_write",
+            "description": "在 Agent 已授权工作区中创建或覆盖一个文本文件。",
+            "parameters": {"type": "object", "properties": {"path": {"type": "string"}, "content": {"type": "string"}}, "required": ["path", "content"], "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sandbox_command",
+            "description": "在 Agent 的 Docker 沙盒工作区运行命令。联网需要额外权限。",
+            "parameters": {"type": "object", "properties": {"command": {"type": "string"}, "network": {"type": "boolean"}}, "required": ["command"], "additionalProperties": False},
+        },
+    },
+]
+
+
+class ToolExecutor:
+    def __init__(self, workspace: Path, permission_check: Callable[[str], None], before_mutation: Callable[[], str] | None = None) -> None:
+        self.workspace = workspace.resolve()
+        self.permission_check = permission_check
+        self.before_mutation = before_mutation or (lambda: "")
+
+    def _path(self, relative: str) -> Path:
+        target = (self.workspace / relative).resolve()
+        if target != self.workspace and self.workspace not in target.parents:
+            raise ValueError("Path escapes authorized workspace")
+        return target
+
+    def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name == "workspace_read":
+            self.permission_check("workspace.read")
+            path = str(arguments["path"])
+            target = self._path(path)
+            if not target.is_file():
+                raise FileNotFoundError(path)
+            return {"path": path, "content": target.read_text(encoding="utf-8")}
+
+        if name == "workspace_write":
+            self.permission_check("workspace.write")
+            path = str(arguments["path"])
+            target = self._path(path)
+            checkpoint_id = self.before_mutation()
+            previous = target.read_text(encoding="utf-8") if target.is_file() else ""
+            content = str(arguments["content"])
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+            diff = "".join(difflib.unified_diff(previous.splitlines(True), content.splitlines(True), fromfile=f"a/{path}", tofile=f"b/{path}"))
+            return {"path": path, "diff": diff, "checkpoint_id": checkpoint_id}
+
+        if name == "sandbox_command":
+            self.permission_check("terminal.run")
+            network = bool(arguments.get("network", False))
+            if network:
+                self.permission_check("network.access")
+            checkpoint_id = self.before_mutation()
+            result = DockerSandbox().run(self.workspace, str(arguments["command"]), network)
+            result["checkpoint_id"] = checkpoint_id
+            return result
+
+        raise ValueError(f"Unknown tool: {name}")
+
+    @staticmethod
+    def format_error(exc: Exception) -> dict[str, str]:
+        if isinstance(exc, PermissionError):
+            return {"error": "permission_denied", "message": str(exc)}
+        if isinstance(exc, SandboxUnavailable):
+            return {"error": "sandbox_unavailable", "message": str(exc)}
+        if isinstance(exc, FileNotFoundError):
+            return {"error": "file_not_found", "message": str(exc)}
+        return {"error": "tool_failed", "message": str(exc)}

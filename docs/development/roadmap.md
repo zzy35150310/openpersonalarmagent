@@ -1,0 +1,33 @@
+# 开发计划
+
+## 已实现（当前迭代）
+
+- Agent 对话历史持久化到本地 SQLite。
+- OpenAI-compatible 工具调用循环；内置工作区读取、工作区写入、Docker 沙盒命令。
+- 工具执行层检查工作区和终端权限；路径逃逸拒绝；工作区写入和沙盒命令之前自动创建检查点。
+- 模型目录预设 OpenAI、DeepSeek、Kimi、GLM 与自定义兼容服务，并显式声明各 Provider 能力。
+- 模型 API Key 不进入普通 API 响应，只在当前服务进程内存中保存。
+- 浏览器管理页可以选择常见模型服务、自动填写服务地址/模型名，并按服务能力启用工具调用。
+
+## P0 切片
+
+1. 建立 FastAPI 控制面、Agent 生命周期和事件持久化。
+2. 接入 OpenAI-compatible Provider Adapter，并验证模型切换不改变 Agent Runtime。
+3. 加入授权工作区文件读写、Diff、检查点与恢复。
+4. 加入权限策略和 Docker Sandbox 适配器，Docker 不可用时拒绝执行。
+5. 定义 Cloud/Local 共用 Node Protocol 与节点状态 API。
+6. 提供最小 Web 管理入口和部署配置，再补齐安全隔离与集成验收。
+
+## P1
+
+长期记忆、定时任务、手机审批、任务恢复、VPS 安装器、图形云桌面和文件同步。
+
+## P2
+
+Multi-Agent、能力图谱、技能与插件市场、开发者 SDK 和评估系统。
+
+## 当前阻塞
+
+Docker daemon 未启动；模型凭据与模型端点尚未提供，因此不能执行真实容器隔离或在线模型验收。控制面本地开发暂用 SQLite，尚无用户认证与多租户隔离。
+
+模型目录默认值会随 Provider 官方发布调整；用户仍可编辑 API 地址和模型名称。当前 Key 仅进程内存保存，服务重启后需要重新配置。流式 token 输出、审批队列、Skills/MCP 管理页以及 Local Node 的认证配对尚未实现。

@@ -1,0 +1,77 @@
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from core.agent.tools import ToolExecutor
+from core.model_gateway.catalog import PROVIDER_CATALOG, public_catalog
+from apps.server.opaa.main import app
+
+
+def test_catalog_has_common_providers_and_declares_capabilities():
+    catalog = {item["id"]: item for item in public_catalog()}
+    assert {"openai", "deepseek", "kimi", "glm", "custom"} <= catalog.keys()
+    assert "tool_calls" in catalog["deepseek"]["capabilities"]
+    assert catalog["custom"]["capabilities"] == ["chat"]
+
+
+def test_tool_executor_enforces_workspace_permission(tmp_path):
+    denied = ToolExecutor(tmp_path, lambda _: (_ for _ in ()).throw(PermissionError("Permission denied")))
+    with pytest.raises(PermissionError):
+        denied.execute("workspace_write", {"path": "note.txt", "content": "blocked"})
+    assert not (tmp_path / "note.txt").exists()
+
+
+def test_tool_executor_rejects_path_escape(tmp_path):
+    allowed = ToolExecutor(tmp_path / "workspace", lambda _: None)
+    with pytest.raises(ValueError, match="escapes"):
+        allowed.execute("workspace_write", {"path": "../outside.txt", "content": "blocked"})
+
+
+def test_chat_tool_loop_writes_file_then_returns_model_answer(tmp_path, monkeypatch):
+    monkeypatch.setattr("apps.server.opaa.main.ROOT", tmp_path)
+    monkeypatch.setattr("apps.server.opaa.main.DB_PATH", tmp_path / "state" / "opaa.db")
+    monkeypatch.setattr("apps.server.opaa.main.WORKSPACE_ROOT", tmp_path / "workspaces")
+    calls = []
+
+    class FakeResponse:
+        def __init__(self, data):
+            self.data = data
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self.data
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def post(self, _url, **kwargs):
+            calls.append(kwargs["json"])
+            if len(calls) == 1:
+                return FakeResponse({"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [{"id": "call-1", "type": "function", "function": {"name": "workspace_write", "arguments": json.dumps({"path": "hello.txt", "content": "hello from tool"})}}]}}]})
+            return FakeResponse({"choices": [{"message": {"role": "assistant", "content": "文件已创建。"}}]})
+
+    monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", FakeClient)
+    with TestClient(app) as client:
+        agent = client.post("/api/agents", json={"name": "tool-agent", "permissions": {"workspace.read": True, "workspace.write": True}}).json()
+        provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "test-key", "model": "test-model", "capabilities": ["chat", "tool_calls"]}).json()
+        client.post(f"/api/agents/{agent['id']}/lifecycle/start")
+        reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "创建 hello.txt", "provider_id": provider["provider_id"]})
+        assert reply.status_code == 200
+        assert reply.json()["content"] == "文件已创建。"
+        assert (tmp_path / "workspaces" / agent["workspace"] / "hello.txt").read_text() == "hello from tool"
+        assert len(calls) == 2
+        listed = client.get("/api/providers").json()
+        assert listed[0]["provider_name"] == "自定义 OpenAI-compatible"
+        assert "api_key" not in listed[0]
+        assert calls[0]["tools"]
+        assert any(message["role"] == "tool" for message in calls[1]["messages"])

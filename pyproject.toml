@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openpersonalarmagent"
+version = "0.1.0"
+description = "OpenPersonalArmAgent MVP control plane"
+requires-python = ">=3.12"
+dependencies = ["fastapi>=0.115,<1", "uvicorn[standard]>=0.34,<1", "httpx>=0.28,<1", "pydantic-settings>=2.7,<3"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3,<9", "httpx>=0.28,<1"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+include = ["apps*", "core*", "runtime*"]
+exclude = ["tests*", "work*", "outputs*"]
+
+[tool.setuptools.package-data]
+"apps.server.opaa" = ["static/*.html"]
