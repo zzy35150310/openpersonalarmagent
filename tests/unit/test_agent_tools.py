@@ -123,6 +123,51 @@ def test_chat_passes_local_screenshot_as_visual_input(tmp_path, monkeypatch):
         assert "image_available_to_model" in tool_message["content"]
 
 
+def test_chat_does_not_send_screenshot_base64_to_nonvision_model(tmp_path, monkeypatch):
+    monkeypatch.setattr("apps.server.opaa.main.ROOT", tmp_path)
+    monkeypatch.setattr("apps.server.opaa.main.DB_PATH", tmp_path / "state" / "opaa.db")
+    monkeypatch.setattr("apps.server.opaa.main.WORKSPACE_ROOT", tmp_path / "workspaces")
+
+    screenshots = []
+
+    async def fake_screenshot(*_):
+        screenshots.append(True)
+        return {"mime_type": "image/png", "width": 2, "height": 2, "image_base64": "screen-pixels"}
+
+    monkeypatch.setattr("apps.server.opaa.main.execute_desktop_action", fake_screenshot)
+    requests = []
+
+    class FakeResponse:
+        def __init__(self, data): self.data = data
+        def raise_for_status(self): return None
+        def json(self): return self.data
+
+    class FakeClient:
+        def __init__(self, **_kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_): return None
+        async def post(self, _url, **kwargs):
+            requests.append(kwargs["json"])
+            if len(requests) == 1:
+                data = {"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [{"id": "screen-no-vision", "type": "function", "function": {"name": "local_desktop", "arguments": json.dumps({"action": "screenshot"})}}]}}]}
+            else:
+                data = {"choices": [{"message": {"role": "assistant", "content": "当前模型不能识别屏幕。"}}]}
+            return FakeResponse(data)
+
+    monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", FakeClient)
+    with TestClient(app) as client:
+        agent = client.post("/api/agents", json={"name": "text-only-agent", "permissions": {"desktop.view": True}}).json()
+        provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "test-key", "model": "text-model", "capabilities": ["chat", "tool_calls"]}).json()
+        client.post(f"/api/agents/{agent['id']}/lifecycle/start")
+        reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "看看屏幕", "provider_id": provider["provider_id"]})
+        assert reply.status_code == 200
+        assert screenshots == [True]
+        tool_message = next(message for message in requests[1]["messages"] if message.get("role") == "tool")
+        assert "vision_not_supported" in tool_message["content"]
+        assert "image_base64" not in tool_message["content"]
+        assert "screen-pixels" not in tool_message["content"]
+
+
 def test_mcp_server_permissions_and_tool_call_flow(tmp_path, monkeypatch):
     monkeypatch.setattr("apps.server.opaa.main.ROOT", tmp_path)
     monkeypatch.setattr("apps.server.opaa.main.DB_PATH", tmp_path / "state" / "opaa.db")

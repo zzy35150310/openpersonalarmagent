@@ -719,6 +719,8 @@ async def chat(agent_id: str, body: ChatRequest) -> dict[str, Any]:
                         elif tool_name == "local_desktop":
                             try:
                                 result_data = await execute_desktop_action(agent_id, arguments)
+                                if arguments.get("action") == "screenshot" and "vision" not in config.capabilities:
+                                    result_data = {"action": "screenshot", "screenshot_available": True, "error": "vision_not_supported", "message": "截图已保存，可在节点任务列表查看；当前模型未启用视觉能力，无法分析屏幕内容。"}
                             except PermissionError as exc:
                                 result_data = ToolExecutor.format_error(exc)
                             except HTTPException as exc:
