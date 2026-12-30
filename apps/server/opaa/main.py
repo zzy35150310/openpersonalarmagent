@@ -197,7 +197,9 @@ def recover_stale_nodes() -> list[str]:
                 continue
             node_id = row["id"]
             db.execute("UPDATE nodes SET status='offline' WHERE id=?", (node_id,))
-            db.execute("UPDATE node_tasks SET status='queued',node_id=NULL,updated_at=? WHERE node_id=? AND status IN ('queued','running')", (now(), node_id))
+            current = now()
+            db.execute("UPDATE node_tasks SET node_id=NULL,updated_at=? WHERE node_id=? AND status='queued'", (current, node_id))
+            db.execute("UPDATE node_tasks SET status='interrupted',result=?,updated_at=? WHERE node_id=? AND status='running'", (json.dumps({"error": "execution_outcome_unknown", "message": "节点在任务执行期间失联；操作可能已生效，系统不会自动重试。"}, ensure_ascii=False), current, node_id))
             recovered.append(node_id)
     return recovered
 
@@ -318,6 +320,8 @@ async def execute_sandbox_command(agent_id: str, command: str, network: bool, ti
             return data
         if task["status"] == "failed":
             raise HTTPException(502, "Node command failed")
+        if task["status"] == "interrupted":
+            raise HTTPException(409, "Node disconnected during command; execution outcome is unknown and was not retried")
         await asyncio.sleep(0.25)
     raise HTTPException(504, "Node command timed out; task remains recorded for recovery")
 
@@ -344,6 +348,8 @@ async def execute_desktop_action(agent_id: str, arguments: dict[str, Any]) -> di
         if task["status"] == "failed":
             detail = json.loads(task["result"] or "{}")
             raise HTTPException(502, detail.get("message", "Local desktop operation failed"))
+        if task["status"] == "interrupted":
+            raise HTTPException(409, "Local node disconnected during desktop operation; outcome is unknown and was not retried")
         await asyncio.sleep(0.2)
     raise HTTPException(504, "Local desktop operation timed out; task remains recorded")
 
@@ -664,7 +670,9 @@ async def revoke_node(node_id: str) -> dict[str, str]:
         if result.rowcount == 0:
             raise HTTPException(404, "Active node credential not found")
         db.execute("UPDATE nodes SET status='offline' WHERE id=?", (node_id,))
-        db.execute("UPDATE node_tasks SET status='queued',node_id=NULL,updated_at=? WHERE node_id=? AND status IN ('queued','running')", (now(), node_id))
+        current = now()
+        db.execute("UPDATE node_tasks SET node_id=NULL,updated_at=? WHERE node_id=? AND status='queued'", (current, node_id))
+        db.execute("UPDATE node_tasks SET status='interrupted',result=?,updated_at=? WHERE node_id=? AND status='running'", (json.dumps({"error": "execution_outcome_unknown", "message": "节点授权已撤销；已开始任务的执行结果无法确认，系统不会自动重试。"}, ensure_ascii=False), current, node_id))
     await emit(None, "node.revoked", {"node_id": node_id})
     return {"node_id": node_id, "status": "revoked"}
 

@@ -74,3 +74,24 @@ def test_command_task_requires_matching_workspace_capability(tmp_path, monkeypat
         claim = client.get(f"/api/nodes/{paired['node_id']}/tasks/next", headers=headers).json()
         assert claim["workspace_id"] == agent["workspace"]
         assert claim["command"] == "python -V"
+
+
+def test_running_command_is_not_replayed_after_node_disconnect(tmp_path, monkeypatch):
+    configure_state(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        agent = client.post("/api/agents", json={"name": "interrupt-agent", "node_preference": "local", "permissions": {"terminal.run": True}}).json()
+        code = client.post("/api/nodes/pairing-codes").json()["pairing_code"]
+        paired = client.post("/api/nodes/pair", json={"pairing_code": code, "report": {"node_type": "local", "operating_system": "darwin", "architecture": "arm64", "capabilities": ["sandbox.command"], "workspace_ids": [agent["workspace"]]}}).json()
+        task = client.post(f"/api/agents/{agent['id']}/node-tasks", json={"task_type": "command", "command": "write-side-effect"}).json()
+        headers = {"X-Node-Token": paired["node_token"]}
+        claimed = client.get(f"/api/nodes/{paired['node_id']}/tasks/next", headers=headers).json()
+        assert claimed["status"] == "running"
+        with __import__("sqlite3").connect(tmp_path / "state" / "opaa.db") as db:
+            stale = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+            db.execute("UPDATE nodes SET updated_at=? WHERE id=?", (stale, paired["node_id"]))
+        client.get("/api/nodes")
+        recovered = client.get(f"/api/agents/{agent['id']}/node-tasks").json()[0]
+        assert recovered["task_id"] == task["task_id"]
+        assert recovered["status"] == "interrupted"
+        assert recovered["result"]["error"] == "execution_outcome_unknown"
+        assert client.get(f"/api/nodes/{paired['node_id']}/tasks/next", headers=headers).json() is None
