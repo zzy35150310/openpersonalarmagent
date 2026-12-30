@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import re
@@ -13,7 +14,7 @@ from typing import Any, Literal
 import httpx
 from contextlib import AsyncExitStack, asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from core.agent.tools import TOOL_DEFINITIONS, ToolExecutor
 from core.agent.skills import Skill, discover_skills, skill_prompt
@@ -29,6 +30,7 @@ ROOT = Path(os.getenv("OPAA_DATA_DIR", ".")).resolve()
 DB_PATH = ROOT / "state" / "opaa.db"
 WORKSPACE_ROOT = ROOT / "workspaces"
 SKILLS_ROOT = ROOT / "skills"
+MAX_NODE_TASK_RESULT_BYTES = 12 * 1024 * 1024
 BUILTIN_SKILLS_ROOT = Path(__file__).resolve().parents[3] / "core" / "agent" / "builtin_skills"
 def initialize() -> None:
     WORKSPACE_ROOT.mkdir(parents=True, exist_ok=True)
@@ -272,6 +274,10 @@ def recover_stale_nodes() -> list[str]:
 
 
 def public_node_task(row: sqlite3.Row) -> dict[str, Any]:
+    result = json.loads(row["result"]) if row["result"] else None
+    if isinstance(result, dict) and isinstance(result.get("image_base64"), str):
+        result = {key: value for key, value in result.items() if key != "image_base64"}
+        result["screenshot_available"] = True
     return {
         "task_id": row["id"],
         "agent_id": row["agent_id"],
@@ -286,7 +292,7 @@ def public_node_task(row: sqlite3.Row) -> dict[str, Any]:
         "timeout": row["timeout"],
         "status": row["status"],
         "attempts": row["attempts"],
-        "result": json.loads(row["result"]) if row["result"] else None,
+        "result": result,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -917,6 +923,26 @@ def list_agent_node_tasks(agent_id: str) -> list[dict[str, Any]]:
     return [public_node_task(row) for row in rows]
 
 
+@app.get("/api/agents/{agent_id}/node-tasks/{task_id}/screenshot")
+def get_node_task_screenshot(agent_id: str, task_id: str) -> Response:
+    agent_row(agent_id)
+    require_permission(agent_id, "desktop.view")
+    with connect() as db:
+        row = db.execute("SELECT task_type,result FROM node_tasks WHERE id=? AND agent_id=?", (task_id, agent_id)).fetchone()
+    if row is None or row["task_type"] != "desktop":
+        raise HTTPException(404, "Desktop task not found")
+    result = json.loads(row["result"] or "{}")
+    if result.get("mime_type") != "image/png" or not isinstance(result.get("image_base64"), str):
+        raise HTTPException(404, "Screenshot not found")
+    try:
+        image = base64.b64decode(result["image_base64"], validate=True)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(409, "Stored screenshot is invalid") from exc
+    if len(image) > 8 * 1024 * 1024 or not image.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(409, "Stored screenshot failed validation")
+    return Response(image, media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
 @app.post("/api/agents/{agent_id}/node-tasks/{task_id}/restore")
 async def restore_node_task_workspace(agent_id: str, task_id: str) -> dict[str, Any]:
     agent_row(agent_id)
@@ -985,8 +1011,8 @@ async def node_task_event(node_id: str, task_id: str, body: NodeTaskEvent, x_nod
 async def finish_node_task(node_id: str, task_id: str, body: NodeTaskResult, x_node_token: str | None = Header(default=None)) -> dict[str, str]:
     authenticate_node(node_id, x_node_token)
     serialized_result = json.dumps(body.result, ensure_ascii=False)
-    if len(serialized_result.encode("utf-8")) > 8 * 1024 * 1024:
-        raise HTTPException(413, "Node task result exceeds 8 MiB limit")
+    if len(serialized_result.encode("utf-8")) > MAX_NODE_TASK_RESULT_BYTES:
+        raise HTTPException(413, "Node task result exceeds 12 MiB limit")
     with connect() as db:
         task = db.execute("SELECT agent_id,task_type FROM node_tasks WHERE id=? AND node_id=? AND status='running'", (task_id, node_id)).fetchone()
         if task is None:

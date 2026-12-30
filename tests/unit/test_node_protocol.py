@@ -1,3 +1,5 @@
+import base64
+import json
 from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
@@ -123,3 +125,28 @@ def test_node_checkpoint_restore_requires_workspace_write(tmp_path, monkeypatch)
     with TestClient(app) as client:
         agent = client.post("/api/agents", json={"name": "read-only-node"}).json()
         assert client.post(f"/api/agents/{agent['id']}/node-tasks/missing/restore").status_code == 403
+
+
+def test_node_result_limit_accepts_maximum_screenshot_payload(tmp_path, monkeypatch):
+    configure_state(tmp_path, monkeypatch)
+    with TestClient(app) as client:
+        agent = client.post("/api/agents", json={"name": "screenshot-agent", "permissions": {"workspace.read": True, "desktop.view": True}}).json()
+        code = client.post("/api/nodes/pairing-codes").json()["pairing_code"]
+        paired = client.post("/api/nodes/pair", json={"pairing_code": code, "report": {"node_type": "local", "operating_system": "darwin", "architecture": "arm64", "capabilities": ["desktop.view"], "workspace_ids": [agent["workspace"]]}}).json()
+        task = client.post(f"/api/agents/{agent['id']}/node-tasks", json={"task_type": "desktop", "instruction": json.dumps({"action": "screenshot"})}).json()
+        headers = {"X-Node-Token": paired["node_token"]}
+        claimed = client.get(f"/api/nodes/{paired['node_id']}/tasks/next", headers=headers).json()
+        assert claimed["task_id"] == task["task_id"]
+        image_bytes = b"\x89PNG\r\n\x1a\n" + bytes(8 * 1024 * 1024 - 8)
+        encoded = base64.b64encode(image_bytes).decode("ascii")
+        result = client.post(f"/api/nodes/{paired['node_id']}/tasks/{task['task_id']}/result", headers=headers, json={"status": "completed", "result": {"mime_type": "image/png", "width": 4096, "height": 2160, "image_base64": encoded}})
+        assert result.status_code == 200
+        listed = client.get(f"/api/agents/{agent['id']}/node-tasks").json()[0]["result"]
+        assert listed["screenshot_available"] is True
+        assert "image_base64" not in listed
+        screenshot = client.get(f"/api/agents/{agent['id']}/node-tasks/{task['task_id']}/screenshot")
+        assert screenshot.status_code == 200
+        assert screenshot.content == image_bytes
+        other = client.post("/api/agents", json={"name": "no-screen-permission"}).json()
+        denied = client.get(f"/api/agents/{other['id']}/node-tasks/{task['task_id']}/screenshot")
+        assert denied.status_code == 403
