@@ -23,8 +23,12 @@ def test_desktop_backend_limits_actions_and_encodes_screenshot(monkeypatch):
     backend = SimpleNamespace(
         size=lambda: (4, 3), screenshot=lambda: Image(),
         click=lambda **kwargs: calls.append(("click", kwargs)),
+        moveTo=lambda *args: calls.append(("move", args)),
+        scroll=lambda *args, **kwargs: calls.append(("scroll", args, kwargs)),
+        dragTo=lambda *args, **kwargs: calls.append(("drag", args, kwargs)),
         write=lambda text, interval: calls.append(("write", text)),
         press=lambda key: calls.append(("press", key)),
+        hotkey=lambda *keys: calls.append(("hotkey", keys)),
     )
     monkeypatch.setitem(sys.modules, "pyautogui", backend)
     screenshot = perform_desktop_action({"action": "screenshot"})
@@ -32,6 +36,9 @@ def test_desktop_backend_limits_actions_and_encodes_screenshot(monkeypatch):
     assert perform_desktop_action({"action": "click", "x": 1, "y": 2})["action"] == "click"
     assert perform_desktop_action({"action": "type", "text": "hello"})["characters"] == 5
     assert perform_desktop_action({"action": "press", "key": "enter"})["key"] == "enter"
+    assert perform_desktop_action({"action": "scroll", "x": 1, "y": 2, "amount": -4})["amount"] == -4
+    assert perform_desktop_action({"action": "drag", "x": 0, "y": 0, "to_x": 3, "to_y": 2})["action"] == "drag"
+    assert perform_desktop_action({"action": "hotkey", "keys": ["ctrl", "l"]})["keys"] == ["ctrl", "l"]
     try:
         perform_desktop_action({"action": "click", "x": 4, "y": 0})
     except ValueError as exc:
@@ -44,7 +51,19 @@ def test_desktop_backend_limits_actions_and_encodes_screenshot(monkeypatch):
         assert "允许列表" in str(exc)
     else:
         raise AssertionError("unapproved key was accepted")
+    for action, expected in [
+        ({"action": "scroll", "x": 1, "y": 2, "amount": 1001}, "滚动幅度"),
+        ({"action": "hotkey", "keys": ["a", "b"]}, "修饰键"),
+        ({"action": "hotkey", "keys": ["ctrl", "not-a-key"]}, "不允许"),
+    ]:
+        try:
+            perform_desktop_action(action)
+        except ValueError as exc:
+            assert expected in str(exc)
+        else:
+            raise AssertionError(f"invalid desktop action was accepted: {action}")
     assert calls[0] == ("click", {"x": 1, "y": 2, "clicks": 1})
+    assert calls[-1] == ("hotkey", ("ctrl", "l"))
 
 
 def test_desktop_permission_is_enforced_and_routes_only_to_local(tmp_path, monkeypatch):
@@ -59,11 +78,11 @@ def test_desktop_permission_is_enforced_and_routes_only_to_local(tmp_path, monke
         agent = client.post("/api/agents", json={"name": "desktop-agent", "node_preference": "cloud", "permissions": {"workspace.read": True, "desktop.view": True, "desktop.control": True}}).json()
         code = client.post("/api/nodes/pairing-codes").json()["pairing_code"]
         paired = client.post("/api/nodes/pair", json={"pairing_code": code, "report": {"node_type": "local", "operating_system": "darwin", "architecture": "arm64", "capabilities": ["desktop.view", "desktop.control"], "workspace_ids": [agent["workspace"]]}}).json()
-        created = client.post(f"/api/agents/{agent['id']}/node-tasks", json={"task_type": "desktop", "instruction": json.dumps({"action": "click", "x": 20, "y": 10})})
+        created = client.post(f"/api/agents/{agent['id']}/node-tasks", json={"task_type": "desktop", "instruction": json.dumps({"action": "scroll", "x": 20, "y": 10, "amount": -3})})
         assert created.status_code == 200
         assert created.json()["node_preference"] == "local"
         assert created.json()["node_id"] == paired["node_id"]
         assert created.json()["required_capabilities"] == ["desktop.control"]
         claimed = client.get(f"/api/nodes/{paired['node_id']}/tasks/next", headers={"X-Node-Token": paired["node_token"]}).json()
-        assert json.loads(claimed["instruction"]) == {"action": "click", "x": 20, "y": 10}
+        assert json.loads(claimed["instruction"]) == {"action": "scroll", "x": 20, "y": 10, "amount": -3}
 

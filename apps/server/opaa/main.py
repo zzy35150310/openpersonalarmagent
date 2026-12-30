@@ -122,11 +122,16 @@ class CommandRequest(BaseModel):
 
 
 class DesktopAction(BaseModel):
-    action: Literal["screenshot", "click", "type", "press"]
+    action: Literal["screenshot", "click", "type", "press", "scroll", "drag", "hotkey"]
     x: int | None = Field(default=None, ge=0)
     y: int | None = Field(default=None, ge=0)
+    to_x: int | None = Field(default=None, ge=0)
+    to_y: int | None = Field(default=None, ge=0)
+    amount: int | None = Field(default=None, ge=-1000, le=1000)
+    duration: float = Field(default=0.2, ge=0, le=2)
     text: str | None = Field(default=None, max_length=2000)
     key: str | None = Field(default=None, max_length=30)
+    keys: list[str] | None = Field(default=None, min_length=2, max_length=4)
 
 
 providers: dict[str, ProviderConfig] = {}
@@ -320,10 +325,18 @@ async def create_node_task_record(agent_id: str, body: NodeTaskCreate, target_no
             raise HTTPException(422, "Type action requires text")
         if action.action == "press" and action.key is None:
             raise HTTPException(422, "Press action requires key")
+        if action.action in {"scroll", "drag"} and (action.x is None or action.y is None):
+            raise HTTPException(422, f"{action.action.title()} action requires x and y")
+        if action.action == "scroll" and (action.amount is None or action.amount == 0):
+            raise HTTPException(422, "Scroll action requires a non-zero amount")
+        if action.action == "drag" and (action.to_x is None or action.to_y is None):
+            raise HTTPException(422, "Drag action requires to_x and to_y")
+        if action.action == "hotkey" and not action.keys:
+            raise HTTPException(422, "Hotkey action requires keys")
         workspace_id = agent["workspace"]
         required = ["desktop.view" if action.action == "screenshot" else "desktop.control"]
         preference = "local"
-        body.instruction = action.model_dump_json(exclude_none=True)
+        body.instruction = action.model_dump_json(exclude_none=True, exclude_defaults=True)
     else:
         if not body.instruction:
             raise HTTPException(422, "Instruction task requires instruction")
@@ -406,7 +419,15 @@ async def execute_desktop_action(agent_id: str, arguments: dict[str, Any]) -> di
         raise HTTPException(422, "Type action requires text")
     if action.action == "press" and action.key is None:
         raise HTTPException(422, "Press action requires key")
-    body = NodeTaskCreate(task_type="desktop", instruction=action.model_dump_json(exclude_none=True), workspace_id=agent_row(agent_id)["workspace"], node_preference="local", required_capabilities=[permission])
+    if action.action in {"scroll", "drag"} and (action.x is None or action.y is None):
+        raise HTTPException(422, f"{action.action.title()} action requires x and y")
+    if action.action == "scroll" and (action.amount is None or action.amount == 0):
+        raise HTTPException(422, "Scroll action requires a non-zero amount")
+    if action.action == "drag" and (action.to_x is None or action.to_y is None):
+        raise HTTPException(422, "Drag action requires to_x and to_y")
+    if action.action == "hotkey" and not action.keys:
+        raise HTTPException(422, "Hotkey action requires keys")
+    body = NodeTaskCreate(task_type="desktop", instruction=action.model_dump_json(exclude_none=True, exclude_defaults=True), workspace_id=agent_row(agent_id)["workspace"], node_preference="local", required_capabilities=[permission])
     task_row = await create_node_task_record(agent_id, body)
     task_id = task_row["id"]
     deadline = asyncio.get_running_loop().time() + 30

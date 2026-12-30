@@ -38,13 +38,17 @@ TOOL_DEFINITIONS = [
         "type": "function",
         "function": {
             "name": "local_desktop",
-            "description": "在用户明确授权的 Local Node 上查看屏幕或进行基础点击、文字输入和按键操作。截图需要 desktop.view，其余操作需要 desktop.control。",
+            "description": "在用户明确授权的 Local Node 上查看屏幕并操作本机界面：点击、输入、单键、组合键、滚动和拖拽。截图需要 desktop.view，其余操作需要 desktop.control。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["screenshot", "click", "type", "press"]},
+                    "action": {"type": "string", "enum": ["screenshot", "click", "type", "press", "scroll", "drag", "hotkey"]},
                     "x": {"type": "integer"}, "y": {"type": "integer"},
+                    "to_x": {"type": "integer"}, "to_y": {"type": "integer"},
+                    "amount": {"type": "integer", "minimum": -1000, "maximum": 1000},
+                    "duration": {"type": "number", "minimum": 0, "maximum": 2},
                     "text": {"type": "string"}, "key": {"type": "string"},
+                    "keys": {"type": "array", "items": {"type": "string"}, "minItems": 2, "maxItems": 4},
                 },
                 "required": ["action"], "additionalProperties": False,
             },
