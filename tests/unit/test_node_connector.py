@@ -12,6 +12,15 @@ def test_connector_keeps_node_token_in_restricted_state_file(tmp_path):
     assert path.stat().st_mode & 0o777 == 0o600
 
 
+def test_connector_doctor_reports_desktop_dependency_and_exit_status(monkeypatch, capsys):
+    monkeypatch.setattr(connector, "docker_available", lambda: True)
+    monkeypatch.setattr(connector, "desktop_status", lambda: "未安装桌面依赖")
+    assert connector.diagnostic_report("local")["desktop"] == "未安装桌面依赖"
+    assert connector.doctor("local") == 1
+    assert "桌面：未安装桌面依赖" in capsys.readouterr().out
+    assert connector.doctor("cloud") == 0
+
+
 def test_connector_executes_only_mapped_workspace_command(tmp_path, monkeypatch):
     work = tmp_path / "workspace"
     work.mkdir()

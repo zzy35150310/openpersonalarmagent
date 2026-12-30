@@ -36,6 +36,26 @@ def docker_available() -> bool:
         return False
 
 
+def diagnostic_report(node_type: str = "local") -> dict[str, Any]:
+    return {
+        "python": platform.python_version(),
+        "operating_system": f"{platform.system()} {platform.release()}",
+        "docker": "可用" if docker_available() else "不可用",
+        "desktop": desktop_status() if node_type == "local" else "仅 Local Node 支持桌面操作",
+    }
+
+
+def doctor(node_type: str) -> int:
+    report = diagnostic_report(node_type)
+    print("OPAA 节点环境检查")
+    print(f"Python：{report['python']}")
+    print(f"操作系统：{report['operating_system']}")
+    print(f"Docker：{report['docker']}")
+    print(f"桌面：{report['desktop']}")
+    print("系统辅助功能或屏幕录制权限需要在实际操作时确认。")
+    return 1 if node_type == "local" and not report["desktop"].startswith("桌面依赖与图形会话基础检测通过") else 0
+
+
 def read_state(path: Path) -> dict[str, Any]:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
@@ -189,11 +209,15 @@ def main() -> None:
     run_parser = commands.add_parser("run", help="运行配对节点并轮询任务")
     run_parser.add_argument("--state-file", type=Path, default=Path.home() / ".config" / "opaa" / "node.json")
     run_parser.add_argument("--poll-interval", type=float, default=1.0)
+    doctor_parser = commands.add_parser("doctor", help="检查节点依赖和本地图形会话")
+    doctor_parser.add_argument("--node-type", choices=["local", "cloud"], default="local")
     args = parser.parse_args()
     if args.action == "pair":
         pair(args)
-    else:
+    elif args.action == "run":
         asyncio.run(run_connector(args.state_file, max(0.2, args.poll_interval)))
+    else:
+        raise SystemExit(doctor(args.node_type))
 
 
 if __name__ == "__main__":
