@@ -20,3 +20,14 @@ uvicorn apps.server.opaa.main:app --reload
 API 文档：`http://127.0.0.1:8000/docs`
 
 默认状态保存在 `state/opaa.db`，工作区根目录为 `workspaces/`。模型密钥通过 API 请求提交后仅保存在服务进程内存，不会写入数据库或日志；生产部署需替换为加密密钥存储。
+
+## Cloud/Local Node
+
+控制面生成一次性配对码：`POST /api/nodes/pairing-codes`。在对应电脑上使用连接器配对，并明确映射授权工作区：
+
+```bash
+python -m runtime.nodes.connector pair --server http://127.0.0.1:8000 --code '<配对码>' --node-type local --workspace '<workspace-id>=/绝对工作区目录'
+python -m runtime.nodes.connector run
+```
+
+连接器执行 Docker 沙盒命令，并可选提供本机屏幕截图、点击、文字输入和按键操作。桌面能力需在本地安装 `pip install -e '.[desktop]'`，系统还可能要求授予辅助功能或屏幕录制权限；在 Agent 权限中分别打开「查看本机屏幕」和「控制本机界面」后才会执行。桌面任务只调度到 Local Node。服务端保存节点令牌哈希，连接器凭据文件使用当前用户权限（`0600`）。跨设备工作区同步尚未完成；Local Node 必须映射一个明确授权且本机可访问的工作区目录。

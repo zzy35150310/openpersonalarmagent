@@ -1,0 +1,169 @@
+"""Cloud/Local Node 轮询连接器，可在 VPS 或个人电脑运行。"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from runtime.sandbox.docker import DockerSandbox
+from runtime.nodes.desktop import DesktopUnavailable, desktop_available, perform_desktop_action
+
+
+def memory_mb() -> int:
+    if hasattr(os, "sysconf"):
+        try:
+            return int(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / (1024 * 1024))
+        except (ValueError, OSError):
+            pass
+    return 0
+
+
+def docker_available() -> bool:
+    try:
+        return subprocess.run(["docker", "info"], capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def read_state(path: Path) -> dict[str, Any]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"无法读取节点凭据文件：{path}") from exc
+
+
+def save_state(path: Path, state: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        json.dump(state, stream, ensure_ascii=False, indent=2)
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+
+
+def parse_workspace(value: str) -> tuple[str, Path]:
+    if "=" not in value:
+        raise argparse.ArgumentTypeError("工作区映射格式应为 workspace_id=/绝对目录")
+    workspace_id, raw_path = value.split("=", 1)
+    path = Path(raw_path).expanduser().resolve()
+    if not workspace_id or not path.is_dir():
+        raise argparse.ArgumentTypeError("工作区标识不能为空，目录必须已存在")
+    return workspace_id, path
+
+
+def pair(args: argparse.Namespace) -> None:
+    bindings = dict(args.workspace)
+    docker_ready = docker_available()
+    capabilities = (["sandbox.command"] if bindings and docker_ready else []) + (["desktop.control", "desktop.view"] if args.node_type == "local" and desktop_available() else [])
+    report = {
+        "node_type": args.node_type,
+        "operating_system": platform.system().lower(),
+        "architecture": platform.machine(),
+        "cpu": os.cpu_count() or 0,
+        "memory_mb": memory_mb(),
+        "available_disk_mb": min((shutil.disk_usage(path).free // (1024 * 1024) for path in bindings.values()), default=0),
+        "runtimes": ["python", *(["docker"] if docker_ready else [])],
+        "tools": ["docker"] if docker_ready else [],
+        "capabilities": capabilities,
+        "workspace_ids": list(bindings),
+        "status": "online",
+    }
+    with httpx.Client(timeout=20) as client:
+        response = client.post(args.server.rstrip("/") + "/api/nodes/pair", json={"pairing_code": args.code, "report": report})
+        response.raise_for_status()
+        paired = response.json()
+    state = {"server": args.server.rstrip("/"), **paired, "workspaces": {key: str(value) for key, value in bindings.items()}, "node_type": args.node_type}
+    save_state(args.state_file, state)
+    print(f"节点已配对：{paired['node_id']}")
+    if not capabilities:
+        print("此节点尚未报告沙盒命令能力；请启动 Docker，并重新配对或更新节点能力。", file=sys.stderr)
+    print(f"本地凭据已保存到：{args.state_file}")
+
+
+async def heartbeat(client: httpx.AsyncClient, state: dict[str, Any], status: str) -> None:
+    capabilities = (["sandbox.command"] if state["workspaces"] and docker_available() else []) + (["desktop.control", "desktop.view"] if state["node_type"] == "local" and desktop_available() else [])
+    body = {"report": {"node_type": state["node_type"], "operating_system": platform.system().lower(), "architecture": platform.machine(), "cpu": os.cpu_count() or 0, "memory_mb": memory_mb(), "capabilities": capabilities, "workspace_ids": list(state["workspaces"]), "status": status}}
+    await client.post(f"{state['server']}/api/nodes/{state['node_id']}/heartbeat", headers={"X-Node-Token": state["node_token"]}, json=body)
+
+
+async def process_task(client: httpx.AsyncClient, state: dict[str, Any], task: dict[str, Any]) -> None:
+    node_id = state["node_id"]
+    token_header = {"X-Node-Token": state["node_token"]}
+    task_id = task["task_id"]
+    try:
+        if task.get("task_type") == "command":
+            workspace_id = task.get("workspace_id")
+            workspace = state["workspaces"].get(workspace_id)
+            if not workspace:
+                raise PermissionError("任务工作区未在配对时授权给此节点")
+            await client.post(f"{state['server']}/api/nodes/{node_id}/tasks/{task_id}/events", headers=token_header, json={"kind": "log", "payload": {"message": "命令已交给本机 Docker 沙盒"}})
+            run = asyncio.create_task(asyncio.to_thread(DockerSandbox().run, Path(workspace), task["command"], task["network"], task["timeout"]))
+            while not run.done():
+                await heartbeat(client, state, "busy")
+                await asyncio.wait({run}, timeout=15)
+            result = await run
+            payload = {"status": "completed" if result["exit_code"] == 0 else "failed", "result": result}
+        elif task.get("task_type") == "desktop":
+            action = json.loads(task["instruction"])
+            await client.post(f"{state['server']}/api/nodes/{node_id}/tasks/{task_id}/events", headers=token_header, json={"kind": "log", "payload": {"message": f"执行本地桌面操作：{action['action']}"}})
+            result = await asyncio.to_thread(perform_desktop_action, action)
+            payload = {"status": "completed", "result": result}
+        else:
+            raise ValueError("当前节点连接器不支持此任务类型")
+    except Exception as exc:
+        payload = {"status": "failed", "result": {"error": type(exc).__name__, "message": str(exc)}}
+    response = await client.post(f"{state['server']}/api/nodes/{node_id}/tasks/{task_id}/result", headers=token_header, json=payload)
+    response.raise_for_status()
+
+
+async def run_connector(state_file: Path, poll_interval: float) -> None:
+    state = read_state(state_file)
+    timeout = httpx.Timeout(20, connect=10)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        while True:
+            try:
+                response = await client.get(f"{state['server']}/api/nodes/{state['node_id']}/tasks/next", headers={"X-Node-Token": state["node_token"]})
+                response.raise_for_status()
+                task = response.json()
+                if task:
+                    await process_task(client, state, task)
+                else:
+                    await asyncio.sleep(poll_interval)
+            except (httpx.HTTPError, OSError) as exc:
+                print(f"节点连接暂不可用，将重试：{exc}", file=sys.stderr)
+                await asyncio.sleep(max(poll_interval, 3))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="OPAA Cloud/Local Node 连接器")
+    commands = parser.add_subparsers(dest="action", required=True)
+    pair_parser = commands.add_parser("pair", help="使用一次性配对码登记节点")
+    pair_parser.add_argument("--server", required=True, help="OPAA 服务地址")
+    pair_parser.add_argument("--code", required=True, help="OPAA 页面生成的一次性配对码")
+    pair_parser.add_argument("--node-type", choices=["local", "cloud"], default="local")
+    pair_parser.add_argument("--workspace", action="append", type=parse_workspace, default=[], help="授权工作区映射，可重复填写：workspace_id=/绝对目录")
+    pair_parser.add_argument("--state-file", type=Path, default=Path.home() / ".config" / "opaa" / "node.json")
+    run_parser = commands.add_parser("run", help="运行配对节点并轮询任务")
+    run_parser.add_argument("--state-file", type=Path, default=Path.home() / ".config" / "opaa" / "node.json")
+    run_parser.add_argument("--poll-interval", type=float, default=1.0)
+    args = parser.parse_args()
+    if args.action == "pair":
+        pair(args)
+    else:
+        asyncio.run(run_connector(args.state_file, max(0.2, args.poll_interval)))
+
+
+if __name__ == "__main__":
+    main()

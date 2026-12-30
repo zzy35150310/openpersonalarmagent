@@ -1,0 +1,62 @@
+"""通过显式授权在 Local Node 上执行基础桌面操作。"""
+
+from __future__ import annotations
+
+import base64
+import io
+from typing import Any
+
+
+class DesktopUnavailable(RuntimeError):
+    """桌面自动化依赖或图形会话不可用。"""
+
+
+def _backend() -> Any:
+    try:
+        import pyautogui
+    except (ImportError, RuntimeError) as exc:
+        raise DesktopUnavailable("本地桌面能力不可用；请安装桌面扩展并确认系统图形会话权限") from exc
+    return pyautogui
+
+
+def desktop_available() -> bool:
+    try:
+        backend = _backend()
+        backend.size()
+        return True
+    except Exception:
+        return False
+
+
+def perform_desktop_action(action: dict[str, Any]) -> dict[str, Any]:
+    backend = _backend()
+    kind = action.get("action")
+    if kind == "screenshot":
+        image = backend.screenshot()
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        data = buffer.getvalue()
+        if len(data) > 8 * 1024 * 1024:
+            raise ValueError("桌面截图超过 8 MiB 限制")
+        return {"mime_type": "image/png", "width": image.width, "height": image.height, "image_base64": base64.b64encode(data).decode("ascii")}
+    if kind == "click":
+        width, height = backend.size()
+        x, y = int(action["x"]), int(action["y"])
+        if not (0 <= x < width and 0 <= y < height):
+            raise ValueError("点击坐标超出当前屏幕范围")
+        backend.click(x=x, y=y, clicks=1)
+        return {"action": kind, "x": x, "y": y}
+    if kind == "type":
+        text = str(action["text"])
+        if len(text) > 2000:
+            raise ValueError("单次输入不能超过 2000 个字符")
+        backend.write(text, interval=0.01)
+        return {"action": kind, "characters": len(text)}
+    if kind == "press":
+        key = str(action["key"]).lower()
+        allowed = {"enter", "tab", "esc", "escape", "backspace", "delete", "space", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"}
+        if key not in allowed and not (len(key) == 1 and key.isalnum()):
+            raise ValueError("按键不在允许列表中")
+        backend.press(key)
+        return {"action": kind, "key": key}
+    raise ValueError("不支持的本地桌面操作")

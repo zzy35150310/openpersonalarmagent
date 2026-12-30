@@ -34,6 +34,22 @@ TOOL_DEFINITIONS = [
             "parameters": {"type": "object", "properties": {"command": {"type": "string"}, "network": {"type": "boolean"}}, "required": ["command"], "additionalProperties": False},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "local_desktop",
+            "description": "在用户明确授权的 Local Node 上查看屏幕或进行基础点击、文字输入和按键操作。截图需要 desktop.view，其余操作需要 desktop.control。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": ["screenshot", "click", "type", "press"]},
+                    "x": {"type": "integer"}, "y": {"type": "integer"},
+                    "text": {"type": "string"}, "key": {"type": "string"},
+                },
+                "required": ["action"], "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 
 import pytest
 from fastapi.testclient import TestClient
@@ -75,3 +76,48 @@ def test_chat_tool_loop_writes_file_then_returns_model_answer(tmp_path, monkeypa
         assert "api_key" not in listed[0]
         assert calls[0]["tools"]
         assert any(message["role"] == "tool" for message in calls[1]["messages"])
+        with sqlite3.connect(tmp_path / "state" / "opaa.db") as db:
+            event_kinds = {row[0] for row in db.execute("SELECT kind FROM events WHERE agent_id=?", (agent["id"],))}
+            checkpoint_count = db.execute("SELECT COUNT(*) FROM checkpoints WHERE agent_id=?", (agent["id"],)).fetchone()[0]
+        assert "workspace.file_changed" in event_kinds
+        assert checkpoint_count == 1
+
+
+def test_chat_passes_local_screenshot_as_visual_input(tmp_path, monkeypatch):
+    monkeypatch.setattr("apps.server.opaa.main.ROOT", tmp_path)
+    monkeypatch.setattr("apps.server.opaa.main.DB_PATH", tmp_path / "state" / "opaa.db")
+    monkeypatch.setattr("apps.server.opaa.main.WORKSPACE_ROOT", tmp_path / "workspaces")
+    async def fake_desktop(*_):
+        return {"mime_type": "image/png", "width": 2, "height": 2, "image_base64": "cG5n"}
+    monkeypatch.setattr("apps.server.opaa.main.execute_desktop_action", fake_desktop)
+    requests = []
+
+    class FakeResponse:
+        def __init__(self, data): self.data = data
+        def raise_for_status(self): return None
+        def json(self): return self.data
+
+    class FakeClient:
+        def __init__(self, **_kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_): return None
+        async def post(self, _url, **kwargs):
+            requests.append(kwargs["json"])
+            if len(requests) == 1:
+                data = {"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [{"id": "screen-1", "type": "function", "function": {"name": "local_desktop", "arguments": json.dumps({"action": "screenshot"})}}]}}]}
+            else:
+                data = {"choices": [{"message": {"role": "assistant", "content": "屏幕内容已识别。"}}]}
+            return FakeResponse(data)
+
+    monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", FakeClient)
+    with TestClient(app) as client:
+        agent = client.post("/api/agents", json={"name": "visual-agent", "permissions": {"desktop.view": True}}).json()
+        provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "test-key", "model": "vision-model", "capabilities": ["chat", "tool_calls", "vision"]}).json()
+        client.post(f"/api/agents/{agent['id']}/lifecycle/start")
+        reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "看看屏幕", "provider_id": provider["provider_id"]})
+        assert reply.status_code == 200
+        sent = requests[1]["messages"]
+        image_message = next(message for message in sent if message.get("role") == "user" and isinstance(message.get("content"), list))
+        assert image_message["content"][-1]["image_url"]["url"].endswith("cG5n")
+        tool_message = next(message for message in sent if message.get("role") == "tool")
+        assert "image_available_to_model" in tool_message["content"]

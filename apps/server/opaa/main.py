@@ -5,17 +5,20 @@ import json
 import os
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
 import httpx
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from core.agent.tools import TOOL_DEFINITIONS, ToolExecutor
+from core.model_gateway.adapters import decode_responses_message, response_tool_definitions, responses_input
 from core.model_gateway.catalog import PROVIDER_CATALOG, public_catalog
+from packages.protocol.node import NodeHeartbeat, NodeReport, NodeTaskCreate, NodeTaskEvent, NodeTaskResult, PairRequest
+from runtime.nodes.registry import choose_node, is_fresh, new_node_token, new_pairing_code, token_hash, token_matches
 from runtime.sandbox.docker import DockerSandbox, SandboxUnavailable
 
 ROOT = Path(os.getenv("OPAA_DATA_DIR", ".")).resolve()
@@ -31,7 +34,21 @@ def initialize() -> None:
         CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, metadata TEXT NOT NULL, status TEXT NOT NULL, updated_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS conversation_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT, extra TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS node_pairings (code_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS node_credentials (node_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, revoked_at TEXT);
+        CREATE TABLE IF NOT EXISTS node_tasks (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, node_id TEXT, preferred_node TEXT NOT NULL, required_capabilities TEXT NOT NULL, instruction TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, task_type TEXT NOT NULL DEFAULT 'instruction', workspace_id TEXT, command TEXT, network INTEGER NOT NULL DEFAULT 0, timeout INTEGER NOT NULL DEFAULT 120);
         """)
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(node_tasks)")}
+        migrations = {
+            "task_type": "TEXT NOT NULL DEFAULT 'instruction'",
+            "workspace_id": "TEXT",
+            "command": "TEXT",
+            "network": "INTEGER NOT NULL DEFAULT 0",
+            "timeout": "INTEGER NOT NULL DEFAULT 120",
+        }
+        for column, definition in migrations.items():
+            if column not in columns:
+                db.execute(f"ALTER TABLE node_tasks ADD COLUMN {column} {definition}")
 
 
 @asynccontextmanager
@@ -65,6 +82,7 @@ class ProviderConfig(BaseModel):
     api_key: str
     model: str
     preset_id: str = "custom"
+    api_format: Literal["chat_completions", "responses"] | None = None
     capabilities: list[str] = Field(default_factory=lambda: ["chat", "stream"])
     context_length: int | None = None
 
@@ -84,17 +102,12 @@ class CommandRequest(BaseModel):
     timeout: int = Field(default=120, ge=1, le=600)
 
 
-class NodeReport(BaseModel):
-    node_type: Literal["cloud", "local"]
-    operating_system: str
-    architecture: str
-    cpu: int = 0
-    memory_mb: int = 0
-    available_disk_mb: int = 0
-    runtimes: list[str] = Field(default_factory=list)
-    tools: list[str] = Field(default_factory=list)
-    capabilities: list[str] = Field(default_factory=list)
-    status: str = "online"
+class DesktopAction(BaseModel):
+    action: Literal["screenshot", "click", "type", "press"]
+    x: int | None = Field(default=None, ge=0)
+    y: int | None = Field(default=None, ge=0)
+    text: str | None = Field(default=None, max_length=2000)
+    key: str | None = Field(default=None, max_length=30)
 
 
 providers: dict[str, ProviderConfig] = {}
@@ -165,6 +178,176 @@ def workspace_path(agent_id: str, relative: str) -> Path:
     return candidate
 
 
+def authenticate_node(node_id: str, token: str | None) -> sqlite3.Row:
+    if not token:
+        raise HTTPException(401, "Node token required")
+    with connect() as db:
+        row = db.execute("SELECT token_hash FROM node_credentials WHERE node_id=? AND revoked_at IS NULL", (node_id,)).fetchone()
+    if row is None or not token_matches(token, row["token_hash"]):
+        raise HTTPException(401, "Invalid or revoked node token")
+    return row
+
+
+def recover_stale_nodes() -> list[str]:
+    recovered: list[str] = []
+    with connect() as db:
+        rows = db.execute("SELECT id,updated_at FROM nodes WHERE status IN ('online','busy')").fetchall()
+        for row in rows:
+            if is_fresh(row["updated_at"]):
+                continue
+            node_id = row["id"]
+            db.execute("UPDATE nodes SET status='offline' WHERE id=?", (node_id,))
+            db.execute("UPDATE node_tasks SET status='queued',node_id=NULL,updated_at=? WHERE node_id=? AND status IN ('queued','running')", (now(), node_id))
+            recovered.append(node_id)
+    return recovered
+
+
+def public_node_task(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "task_id": row["id"],
+        "agent_id": row["agent_id"],
+        "node_id": row["node_id"],
+        "node_preference": row["preferred_node"],
+        "required_capabilities": json.loads(row["required_capabilities"]),
+        "instruction": row["instruction"],
+        "task_type": row["task_type"],
+        "workspace_id": row["workspace_id"],
+        "command": row["command"],
+        "network": bool(row["network"]),
+        "timeout": row["timeout"],
+        "status": row["status"],
+        "attempts": row["attempts"],
+        "result": json.loads(row["result"]) if row["result"] else None,
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+async def create_node_task_record(agent_id: str, body: NodeTaskCreate) -> sqlite3.Row:
+    agent = agent_row(agent_id)
+    if body.task_type == "command":
+        require_permission(agent_id, "terminal.run")
+        if body.network:
+            require_permission(agent_id, "network.access")
+        if not body.command:
+            raise HTTPException(422, "Command task requires command")
+        workspace_id = body.workspace_id or agent["workspace"]
+        required = list(body.required_capabilities)
+        if "sandbox.command" not in required:
+            required.append("sandbox.command")
+        if body.network and "network.access" not in required:
+            required.append("network.access")
+    elif body.task_type == "desktop":
+        try:
+            action = DesktopAction.model_validate_json(body.instruction or "{}")
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid desktop action payload") from exc
+        permission = "desktop.view" if action.action == "screenshot" else "desktop.control"
+        require_permission(agent_id, permission)
+        if action.action == "click" and (action.x is None or action.y is None):
+            raise HTTPException(422, "Click action requires x and y")
+        if action.action == "type" and action.text is None:
+            raise HTTPException(422, "Type action requires text")
+        if action.action == "press" and action.key is None:
+            raise HTTPException(422, "Press action requires key")
+        workspace_id = agent["workspace"]
+        required = ["desktop.view" if action.action == "screenshot" else "desktop.control"]
+        preference = "local"
+        body.instruction = action.model_dump_json(exclude_none=True)
+    else:
+        if not body.instruction:
+            raise HTTPException(422, "Instruction task requires instruction")
+        workspace_id = body.workspace_id
+        required = list(body.required_capabilities)
+    if body.task_type == "desktop":
+        preference = "local"
+    else:
+        preference = body.node_preference if body.node_preference != "auto" else agent["node_preference"]
+    recovered = recover_stale_nodes()
+    with connect() as db:
+        raw_nodes = db.execute("SELECT n.* FROM nodes n JOIN node_credentials c ON c.node_id=n.id WHERE c.revoked_at IS NULL").fetchall()
+    nodes = []
+    for row in raw_nodes:
+        data = dict(row)
+        data["decoded_metadata"] = json.loads(row["metadata"])
+        if not is_fresh(row["updated_at"]):
+            continue
+        if workspace_id and workspace_id not in data["decoded_metadata"].get("workspace_ids", []):
+            continue
+        nodes.append(data)
+    selected = choose_node(nodes, preference, required)
+    if selected is None:
+        for node_id in recovered:
+            await emit(None, "node.disconnected", {"node_id": node_id})
+        raise HTTPException(503, "No connected node matches the requested type, workspace and capabilities")
+    task_id = str(uuid.uuid4())
+    current = now()
+    if body.task_type == "command":
+        checkpoint_id = create_checkpoint_record(agent_id)
+        await emit(agent_id, "workspace.checkpoint_created", {"checkpoint_id": checkpoint_id, "reason": "before_node_command"})
+    with connect() as db:
+        db.execute(
+            "INSERT INTO node_tasks(id,agent_id,node_id,preferred_node,required_capabilities,instruction,status,attempts,result,created_at,updated_at,task_type,workspace_id,command,network,timeout) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (task_id, agent_id, selected["id"], preference, json.dumps(required), body.instruction or "", "queued", 0, None, current, current, body.task_type, workspace_id, body.command, int(body.network), body.timeout),
+        )
+        row = db.execute("SELECT * FROM node_tasks WHERE id=?", (task_id,)).fetchone()
+    await emit(agent_id, "node_task.queued", {"task_id": task_id, "node_id": selected["id"], "node_type": selected["kind"]})
+    return row
+
+
+async def execute_sandbox_command(agent_id: str, command: str, network: bool, timeout: int = 120) -> dict[str, Any]:
+    agent = agent_row(agent_id)
+    body = NodeTaskCreate(task_type="command", command=command, network=network, timeout=timeout, workspace_id=agent["workspace"])
+    try:
+        task_row = await create_node_task_record(agent_id, body)
+    except HTTPException as exc:
+        if exc.status_code != 503 or agent["node_preference"] != "auto":
+            raise
+        checkpoint_id = create_checkpoint_record(agent_id)
+        result = DockerSandbox().run(WORKSPACE_ROOT / agent["workspace"], command, network, timeout)
+        result["checkpoint_id"] = checkpoint_id
+        return result
+    task_id = task_row["id"]
+    deadline = asyncio.get_running_loop().time() + timeout + 20
+    while asyncio.get_running_loop().time() < deadline:
+        with connect() as db:
+            task = db.execute("SELECT * FROM node_tasks WHERE id=?", (task_id,)).fetchone()
+        if task["status"] == "completed":
+            data = json.loads(task["result"] or "{}")
+            data["task_id"] = task_id
+            return data
+        if task["status"] == "failed":
+            raise HTTPException(502, "Node command failed")
+        await asyncio.sleep(0.25)
+    raise HTTPException(504, "Node command timed out; task remains recorded for recovery")
+
+
+async def execute_desktop_action(agent_id: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    action = DesktopAction.model_validate(arguments)
+    permission = "desktop.view" if action.action == "screenshot" else "desktop.control"
+    require_permission(agent_id, permission)
+    if action.action == "click" and (action.x is None or action.y is None):
+        raise HTTPException(422, "Click action requires x and y")
+    if action.action == "type" and action.text is None:
+        raise HTTPException(422, "Type action requires text")
+    if action.action == "press" and action.key is None:
+        raise HTTPException(422, "Press action requires key")
+    body = NodeTaskCreate(task_type="desktop", instruction=action.model_dump_json(exclude_none=True), workspace_id=agent_row(agent_id)["workspace"], node_preference="local", required_capabilities=[permission])
+    task_row = await create_node_task_record(agent_id, body)
+    task_id = task_row["id"]
+    deadline = asyncio.get_running_loop().time() + 30
+    while asyncio.get_running_loop().time() < deadline:
+        with connect() as db:
+            task = db.execute("SELECT * FROM node_tasks WHERE id=?", (task_id,)).fetchone()
+        if task["status"] == "completed":
+            return json.loads(task["result"] or "{}")
+        if task["status"] == "failed":
+            detail = json.loads(task["result"] or "{}")
+            raise HTTPException(502, detail.get("message", "Local desktop operation failed"))
+        await asyncio.sleep(0.2)
+    raise HTTPException(504, "Local desktop operation timed out; task remains recorded")
+
+
 @app.get("/", include_in_schema=False)
 def dashboard() -> FileResponse:
     return FileResponse(Path(__file__).parent / "static" / "index.html")
@@ -188,6 +371,7 @@ def list_providers() -> list[dict[str, Any]]:
             "preset_id": config.preset_id,
             "provider_name": PROVIDER_CATALOG[config.preset_id]["name"],
             "model": config.model,
+            "api_format": config.api_format,
             "capabilities": config.capabilities,
         }
         for provider_id, config in providers.items()
@@ -254,9 +438,10 @@ def configure_provider(body: ProviderConfig) -> dict[str, Any]:
         raise HTTPException(400, "Provider endpoint must use HTTP or HTTPS")
     if not body.api_key.strip() or not body.model.strip():
         raise HTTPException(400, "API Key and Model ID are required")
+    body.api_format = body.api_format or PROVIDER_CATALOG[body.preset_id]["api_format"]
     provider_id = str(uuid.uuid4())
     providers[provider_id] = body
-    return {"provider_id": provider_id, "preset_id": body.preset_id, "provider_name": PROVIDER_CATALOG[body.preset_id]["name"], "model": body.model, "capabilities": body.capabilities, "secret_storage": "process_memory"}
+    return {"provider_id": provider_id, "preset_id": body.preset_id, "provider_name": PROVIDER_CATALOG[body.preset_id]["name"], "model": body.model, "api_format": body.api_format, "capabilities": body.capabilities, "secret_storage": "process_memory"}
 
 
 @app.post("/api/agents/{agent_id}/chat")
@@ -286,13 +471,23 @@ async def chat(agent_id: str, body: ChatRequest) -> dict[str, Any]:
     try:
         async with httpx.AsyncClient(timeout=90) as client:
             for _ in range(8):
-                request_data: dict[str, Any] = {"model": config.model, "messages": messages}
-                if use_tools:
-                    request_data["tools"] = TOOL_DEFINITIONS
-                    request_data["tool_choice"] = "auto"
-                response = await client.post(config.endpoint.rstrip("/") + "/chat/completions", headers={"Authorization": f"Bearer {config.api_key}"}, json=request_data)
+                if config.api_format == "responses":
+                    instructions, input_items = responses_input(messages)
+                    request_data: dict[str, Any] = {"model": config.model, "instructions": instructions, "input": input_items}
+                    if use_tools:
+                        request_data["tools"] = response_tool_definitions(TOOL_DEFINITIONS)
+                        request_data["tool_choice"] = "auto"
+                    request_url = config.endpoint.rstrip("/") + "/responses"
+                else:
+                    request_data = {"model": config.model, "messages": messages}
+                    if use_tools:
+                        request_data["tools"] = TOOL_DEFINITIONS
+                        request_data["tool_choice"] = "auto"
+                    request_url = config.endpoint.rstrip("/") + "/chat/completions"
+                response = await client.post(request_url, headers={"Authorization": f"Bearer {config.api_key}"}, json=request_data)
                 response.raise_for_status()
-                model_message = response.json()["choices"][0]["message"]
+                data = response.json()
+                model_message = decode_responses_message(data) if config.api_format == "responses" else data["choices"][0]["message"]
                 tool_calls = model_message.get("tool_calls") or []
                 assistant_record = {"role": "assistant", "content": model_message.get("content")}
                 if tool_calls:
@@ -307,18 +502,48 @@ async def chat(agent_id: str, body: ChatRequest) -> dict[str, Any]:
                     call_id = call.get("id", str(uuid.uuid4()))
                     function = call.get("function", {})
                     tool_name = function.get("name", "")
+                    arguments: dict[str, Any] = {}
                     await emit(agent_id, "tool.started", {"name": tool_name})
                     try:
                         arguments = json.loads(function.get("arguments") or "{}")
-                        result_data = executor.execute(tool_name, arguments)
+                        if tool_name == "sandbox_command":
+                            try:
+                                tool_permission(agent_id, "terminal.run")
+                                if bool(arguments.get("network", False)):
+                                    tool_permission(agent_id, "network.access")
+                                result_data = await execute_sandbox_command(agent_id, str(arguments["command"]), bool(arguments.get("network", False)))
+                            except PermissionError as exc:
+                                result_data = ToolExecutor.format_error(exc)
+                            except HTTPException as exc:
+                                result_data = {"error": "execution_rejected", "message": str(exc.detail)}
+                        elif tool_name == "local_desktop":
+                            try:
+                                result_data = await execute_desktop_action(agent_id, arguments)
+                            except PermissionError as exc:
+                                result_data = ToolExecutor.format_error(exc)
+                            except HTTPException as exc:
+                                result_data = {"error": "execution_rejected", "message": str(exc.detail)}
+                            except (ValueError, TypeError, KeyError) as exc:
+                                result_data = ToolExecutor.format_error(exc)
+                        else:
+                            result_data = executor.execute(tool_name, arguments)
                     except (ValueError, TypeError, KeyError, OSError, PermissionError, SandboxUnavailable) as exc:
                         result_data = ToolExecutor.format_error(exc)
-                    tool_result = json.dumps(result_data, ensure_ascii=False)
+                    send_screenshot = tool_name == "local_desktop" and arguments.get("action") == "screenshot" and result_data.get("image_base64") and "vision" in config.capabilities
+                    if send_screenshot:
+                        tool_result = json.dumps({"action": "screenshot", "width": result_data.get("width"), "height": result_data.get("height"), "image_available_to_model": True}, ensure_ascii=False)
+                        screenshot_part = {"type": "image_url", "image_url": {"url": f"data:{result_data.get('mime_type', 'image/png')};base64,{result_data['image_base64']}"}}
+                    else:
+                        tool_result = json.dumps(result_data, ensure_ascii=False)
                     messages.append({"role": "tool", "tool_call_id": call_id, "content": tool_result})
+                    if send_screenshot:
+                        messages.append({"role": "user", "content": [{"type": "text", "text": f"请分析刚才请求查看的本机屏幕截图，尺寸 {result_data.get('width')}×{result_data.get('height')}。"}, screenshot_part]})
                     save_message(agent_id, "tool", tool_result, {"tool_call_id": call_id})
                     await emit(agent_id, "tool.finished", {"name": tool_name, "error": result_data.get("error")})
                     if result_data.get("checkpoint_id"):
                         await emit(agent_id, "workspace.checkpoint_created", {"checkpoint_id": result_data["checkpoint_id"], "reason": "before_tool_mutation"})
+                    if tool_name == "workspace_write" and not result_data.get("error"):
+                        await emit(agent_id, "workspace.file_changed", {"path": result_data.get("path"), "diff": result_data.get("diff"), "checkpoint_id": result_data.get("checkpoint_id")})
             raise HTTPException(502, "Agent tool-call limit reached")
     except HTTPException:
         raise
@@ -361,6 +586,7 @@ async def restore_checkpoint(agent_id: str, checkpoint_id: str) -> dict[str, str
         cp = db.execute("SELECT snapshot FROM checkpoints WHERE id=? AND agent_id=?", (checkpoint_id, agent_id)).fetchone()
     if cp is None:
         raise HTTPException(404, "Checkpoint not found")
+    safety_checkpoint_id = create_checkpoint_record(agent_id)
     base = WORKSPACE_ROOT / row["workspace"]
     snapshot = json.loads(cp[0])
     for path in list(base.rglob("*")):
@@ -371,7 +597,7 @@ async def restore_checkpoint(agent_id: str, checkpoint_id: str) -> dict[str, str
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(bytes.fromhex(data))
     await emit(agent_id, "workspace.checkpoint_restored", {"checkpoint_id": checkpoint_id})
-    return {"status": "restored", "checkpoint_id": checkpoint_id}
+    return {"status": "restored", "checkpoint_id": checkpoint_id, "safety_checkpoint_id": safety_checkpoint_id}
 
 
 @app.post("/api/agents/{agent_id}/tools/command")
@@ -379,30 +605,152 @@ async def run_command(agent_id: str, body: CommandRequest) -> dict[str, Any]:
     require_permission(agent_id, "terminal.run")
     if body.network:
         require_permission(agent_id, "network.access")
-    row = agent_row(agent_id)
-    workspace = WORKSPACE_ROOT / row["workspace"]
     try:
-        result = DockerSandbox().run(workspace, body.command, body.network, body.timeout)
+        result = await execute_sandbox_command(agent_id, body.command, body.network, body.timeout)
     except SandboxUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
     await emit(agent_id, "sandbox.command_finished", {"exit_code": result["exit_code"]})
     return result
 
 
-@app.post("/api/nodes")
-def register_node(report: NodeReport) -> dict[str, Any]:
-    node_id = str(uuid.uuid4())
-    metadata = report.model_dump()
+@app.post("/api/nodes/pairing-codes")
+def create_pairing_code() -> dict[str, str]:
+    code = new_pairing_code()
+    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
     with connect() as db:
-        db.execute("INSERT INTO nodes VALUES(?,?,?,?,?)", (node_id, report.node_type, json.dumps(metadata), report.status, now()))
-    return {"node_id": node_id, **metadata, "updated_at": now()}
+        db.execute("INSERT INTO node_pairings(code_hash,expires_at) VALUES(?,?)", (token_hash(code), expires_at))
+    return {"pairing_code": code, "expires_at": expires_at}
+
+
+@app.post("/api/nodes/pair")
+def pair_node(body: PairRequest) -> dict[str, Any]:
+    code_digest = token_hash(body.pairing_code)
+    with connect() as db:
+        pairing = db.execute("SELECT code_hash,expires_at,used FROM node_pairings WHERE code_hash=?", (code_digest,)).fetchone()
+        if pairing is None or pairing["used"] or datetime.fromisoformat(pairing["expires_at"]) <= datetime.now(timezone.utc):
+            raise HTTPException(401, "Pairing code is invalid, expired or already used")
+        node_id = str(uuid.uuid4())
+        token = new_node_token()
+        metadata = body.report.model_dump()
+        metadata["status"] = "online"
+        current = now()
+        db.execute("INSERT INTO nodes VALUES(?,?,?,?,?)", (node_id, body.report.node_type, json.dumps(metadata), "online", current))
+        db.execute("INSERT INTO node_credentials(node_id,token_hash) VALUES(?,?)", (node_id, token_hash(token)))
+        db.execute("UPDATE node_pairings SET used=1 WHERE code_hash=?", (code_digest,))
+    return {"node_id": node_id, "node_token": token, "node_type": body.report.node_type, "paired_at": current}
+
+
+@app.post("/api/nodes/{node_id}/heartbeat")
+async def node_heartbeat(node_id: str, body: NodeHeartbeat, x_node_token: str | None = Header(default=None)) -> dict[str, Any]:
+    authenticate_node(node_id, x_node_token)
+    recovered = recover_stale_nodes()
+    with connect() as db:
+        current = db.execute("SELECT kind,metadata FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if current is None:
+            raise HTTPException(404, "Node not found")
+        metadata = body.report.model_dump() if body.report else json.loads(current["metadata"])
+        metadata["status"] = metadata.get("status", "online")
+        db.execute("UPDATE nodes SET metadata=?,status=?,updated_at=? WHERE id=?", (json.dumps(metadata), metadata["status"], now(), node_id))
+    for recovered_id in recovered:
+        if recovered_id != node_id:
+            await emit(None, "node.disconnected", {"node_id": recovered_id})
+    return {"node_id": node_id, "status": metadata["status"], "updated_at": now()}
+
+
+@app.post("/api/nodes/{node_id}/revoke")
+async def revoke_node(node_id: str) -> dict[str, str]:
+    with connect() as db:
+        result = db.execute("UPDATE node_credentials SET revoked_at=? WHERE node_id=? AND revoked_at IS NULL", (now(), node_id))
+        if result.rowcount == 0:
+            raise HTTPException(404, "Active node credential not found")
+        db.execute("UPDATE nodes SET status='offline' WHERE id=?", (node_id,))
+        db.execute("UPDATE node_tasks SET status='queued',node_id=NULL,updated_at=? WHERE node_id=? AND status IN ('queued','running')", (now(), node_id))
+    await emit(None, "node.revoked", {"node_id": node_id})
+    return {"node_id": node_id, "status": "revoked"}
 
 
 @app.get("/api/nodes")
-def list_nodes() -> list[dict[str, Any]]:
+async def list_nodes() -> list[dict[str, Any]]:
+    recovered = recover_stale_nodes()
     with connect() as db:
-        rows = db.execute("SELECT * FROM nodes ORDER BY updated_at DESC").fetchall()
-    return [{"node_id": r["id"], **json.loads(r["metadata"]), "updated_at": r["updated_at"]} for r in rows]
+        rows = db.execute("SELECT n.* FROM nodes n JOIN node_credentials c ON c.node_id=n.id WHERE c.revoked_at IS NULL ORDER BY n.updated_at DESC").fetchall()
+    for node_id in recovered:
+        await emit(None, "node.disconnected", {"node_id": node_id})
+    return [{"node_id": r["id"], **json.loads(r["metadata"]), "status": r["status"], "updated_at": r["updated_at"]} for r in rows]
+
+
+@app.post("/api/agents/{agent_id}/node-tasks")
+async def create_node_task(agent_id: str, body: NodeTaskCreate) -> dict[str, Any]:
+    row = await create_node_task_record(agent_id, body)
+    return public_node_task(row)
+
+
+@app.get("/api/agents/{agent_id}/node-tasks")
+def list_agent_node_tasks(agent_id: str) -> list[dict[str, Any]]:
+    agent_row(agent_id)
+    with connect() as db:
+        rows = db.execute("SELECT * FROM node_tasks WHERE agent_id=? ORDER BY created_at DESC", (agent_id,)).fetchall()
+    return [public_node_task(row) for row in rows]
+
+
+@app.get("/api/nodes/{node_id}/tasks/next")
+async def next_node_task(node_id: str, x_node_token: str | None = Header(default=None)) -> dict[str, Any] | None:
+    authenticate_node(node_id, x_node_token)
+    recovered = recover_stale_nodes()
+    with connect() as db:
+        node = db.execute("SELECT kind,metadata FROM nodes WHERE id=?", (node_id,)).fetchone()
+        if node is None:
+            raise HTTPException(404, "Node not found")
+        metadata = json.loads(node["metadata"])
+        running = db.execute("SELECT id FROM node_tasks WHERE node_id=? AND status='running' LIMIT 1", (node_id,)).fetchone()
+        if running:
+            db.execute("UPDATE nodes SET status='busy',updated_at=? WHERE id=?", (now(), node_id))
+            result = None
+        else:
+            rows = db.execute("SELECT * FROM node_tasks WHERE status='queued' AND (node_id=? OR node_id IS NULL) AND preferred_node IN ('auto',?) ORDER BY created_at", (node_id, node["kind"])).fetchall()
+            selected = next((row for row in rows if (not row["workspace_id"] or row["workspace_id"] in metadata.get("workspace_ids", [])) and all(cap in metadata.get("capabilities", []) for cap in json.loads(row["required_capabilities"]))), None)
+            if selected is None:
+                db.execute("UPDATE nodes SET status='online',updated_at=? WHERE id=?", (now(), node_id))
+                result = None
+            else:
+                current = now()
+                claimed = db.execute("UPDATE node_tasks SET status='running',node_id=?,attempts=attempts+1,updated_at=? WHERE id=? AND status='queued' AND (node_id=? OR node_id IS NULL)", (node_id, current, selected["id"], node_id))
+                if claimed.rowcount == 1:
+                    db.execute("UPDATE nodes SET status='busy',updated_at=? WHERE id=?", (current, node_id))
+                    result = db.execute("SELECT * FROM node_tasks WHERE id=?", (selected["id"],)).fetchone()
+                else:
+                    db.execute("UPDATE nodes SET status='online',updated_at=? WHERE id=?", (current, node_id))
+                    result = None
+    for recovered_id in recovered:
+        await emit(None, "node.disconnected", {"node_id": recovered_id})
+    if result is None:
+        return None
+    await emit(result["agent_id"], "node_task.started", {"task_id": result["id"], "node_id": node_id})
+    return public_node_task(result)
+
+
+@app.post("/api/nodes/{node_id}/tasks/{task_id}/events")
+async def node_task_event(node_id: str, task_id: str, body: NodeTaskEvent, x_node_token: str | None = Header(default=None)) -> dict[str, str]:
+    authenticate_node(node_id, x_node_token)
+    with connect() as db:
+        task = db.execute("SELECT agent_id FROM node_tasks WHERE id=? AND node_id=? AND status='running'", (task_id, node_id)).fetchone()
+    if task is None:
+        raise HTTPException(404, "Running node task not found")
+    await emit(task["agent_id"], f"node_task.{body.kind}", {"task_id": task_id, "node_id": node_id, **body.payload})
+    return {"task_id": task_id, "accepted": "true"}
+
+
+@app.post("/api/nodes/{node_id}/tasks/{task_id}/result")
+async def finish_node_task(node_id: str, task_id: str, body: NodeTaskResult, x_node_token: str | None = Header(default=None)) -> dict[str, str]:
+    authenticate_node(node_id, x_node_token)
+    with connect() as db:
+        task = db.execute("SELECT agent_id FROM node_tasks WHERE id=? AND node_id=? AND status='running'", (task_id, node_id)).fetchone()
+        if task is None:
+            raise HTTPException(404, "Running node task not found")
+        db.execute("UPDATE node_tasks SET status=?,result=?,updated_at=? WHERE id=?", (body.status, json.dumps(body.result), now(), task_id))
+        db.execute("UPDATE nodes SET status='online',updated_at=? WHERE id=?", (now(), node_id))
+    await emit(task["agent_id"], f"node_task.{body.status}", {"task_id": task_id, "node_id": node_id})
+    return {"task_id": task_id, "status": body.status}
 
 
 @app.websocket("/api/events")
