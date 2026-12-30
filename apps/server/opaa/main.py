@@ -15,6 +15,7 @@ from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconne
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from core.agent.tools import TOOL_DEFINITIONS, ToolExecutor
+from core.agent.skills import Skill, discover_skills, skill_prompt
 from core.model_gateway.adapters import decode_responses_message, response_tool_definitions, responses_input
 from core.model_gateway.catalog import PROVIDER_CATALOG, public_catalog
 from packages.protocol.node import NodeHeartbeat, NodeReport, NodeTaskCreate, NodeTaskEvent, NodeTaskResult, PairRequest
@@ -24,6 +25,8 @@ from runtime.sandbox.docker import DockerSandbox, SandboxUnavailable
 ROOT = Path(os.getenv("OPAA_DATA_DIR", ".")).resolve()
 DB_PATH = ROOT / "state" / "opaa.db"
 WORKSPACE_ROOT = ROOT / "workspaces"
+SKILLS_ROOT = ROOT / "skills"
+BUILTIN_SKILLS_ROOT = Path(__file__).resolve().parents[3] / "core" / "agent" / "builtin_skills"
 def initialize() -> None:
     WORKSPACE_ROOT.mkdir(parents=True, exist_ok=True)
     with connect() as db:
@@ -36,6 +39,7 @@ def initialize() -> None:
         CREATE TABLE IF NOT EXISTS conversation_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL, role TEXT NOT NULL, content TEXT, extra TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS node_pairings (code_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS node_credentials (node_id TEXT PRIMARY KEY, token_hash TEXT NOT NULL, revoked_at TEXT);
+        CREATE TABLE IF NOT EXISTS agent_skills (agent_id TEXT NOT NULL, skill_id TEXT NOT NULL, PRIMARY KEY(agent_id,skill_id));
         CREATE TABLE IF NOT EXISTS node_tasks (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, node_id TEXT, preferred_node TEXT NOT NULL, required_capabilities TEXT NOT NULL, instruction TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, task_type TEXT NOT NULL DEFAULT 'instruction', workspace_id TEXT, command TEXT, network INTEGER NOT NULL DEFAULT 0, timeout INTEGER NOT NULL DEFAULT 120);
         """)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(node_tasks)")}
@@ -92,6 +96,10 @@ class ChatRequest(BaseModel):
     provider_id: str
 
 
+class AgentSkillsUpdate(BaseModel):
+    skill_ids: list[str] = Field(default_factory=list, max_length=100)
+
+
 class FileWrite(BaseModel):
     content: str
 
@@ -142,6 +150,18 @@ def tool_permission(agent_id: str, capability: str) -> None:
         require_permission(agent_id, capability)
     except HTTPException as exc:
         raise PermissionError(f"Permission denied: {capability}") from exc
+
+
+def available_skills() -> tuple[list[Skill], list[str]]:
+    return discover_skills([(BUILTIN_SKILLS_ROOT, "内置"), (SKILLS_ROOT, "用户")])
+
+
+def enabled_skills(agent_id: str) -> list[Skill]:
+    with connect() as db:
+        selected = {row[0] for row in db.execute("SELECT skill_id FROM agent_skills WHERE agent_id=?", (agent_id,))}
+        permissions = {row[0] for row in db.execute("SELECT capability FROM permissions WHERE agent_id=? AND allowed=1", (agent_id,))}
+    skills, _ = available_skills()
+    return [skill for skill in skills if skill.id in selected and set(skill.required_permissions) <= permissions]
 
 
 def save_message(agent_id: str, role: str, content: str | None, extra: dict[str, Any] | None = None) -> None:
@@ -415,6 +435,43 @@ def get_agent(agent_id: str) -> dict[str, Any]:
     return {**dict(row), "permissions": permissions}
 
 
+@app.get("/api/agents/{agent_id}/skills")
+def list_agent_skills(agent_id: str) -> dict[str, Any]:
+    agent_row(agent_id)
+    with connect() as db:
+        selected = {row[0] for row in db.execute("SELECT skill_id FROM agent_skills WHERE agent_id=?", (agent_id,))}
+        permissions = {row[0] for row in db.execute("SELECT capability FROM permissions WHERE agent_id=? AND allowed=1", (agent_id,))}
+    skills, errors = available_skills()
+    result = []
+    for skill in skills:
+        item = skill.public()
+        item["enabled"] = skill.id in selected
+        item["missing_permissions"] = sorted(set(skill.required_permissions) - permissions)
+        result.append(item)
+    return {"skills": result, "errors": errors}
+
+
+@app.put("/api/agents/{agent_id}/skills")
+async def set_agent_skills(agent_id: str, body: AgentSkillsUpdate) -> dict[str, Any]:
+    agent_row(agent_id)
+    if len(set(body.skill_ids)) != len(body.skill_ids):
+        raise HTTPException(422, "Skill IDs must be unique")
+    skills, errors = available_skills()
+    by_id = {skill.id: skill for skill in skills}
+    unknown = sorted(set(body.skill_ids) - by_id.keys())
+    if unknown:
+        raise HTTPException(404, f"Unknown Skills: {', '.join(unknown)}")
+    with connect() as db:
+        granted = {row[0] for row in db.execute("SELECT capability FROM permissions WHERE agent_id=? AND allowed=1", (agent_id,))}
+        missing = {permission for skill_id in body.skill_ids for permission in set(by_id[skill_id].required_permissions) - granted}
+        if missing:
+            raise HTTPException(409, {"message": "启用 Skill 前需先授权所需权限", "missing_permissions": sorted(missing)})
+        db.execute("DELETE FROM agent_skills WHERE agent_id=?", (agent_id,))
+        db.executemany("INSERT INTO agent_skills(agent_id,skill_id) VALUES(?,?)", [(agent_id, skill_id) for skill_id in body.skill_ids])
+    await emit(agent_id, "agent.skills_changed", {"skill_ids": body.skill_ids})
+    return {"enabled_skill_ids": body.skill_ids, "discovery_errors": errors}
+
+
 @app.post("/api/agents/{agent_id}/lifecycle/{action}")
 async def lifecycle(agent_id: str, action: Literal["start", "pause", "resume", "stop", "cancel"]) -> dict[str, str]:
     row = agent_row(agent_id)
@@ -460,7 +517,11 @@ async def chat(agent_id: str, body: ChatRequest) -> dict[str, Any]:
         raise HTTPException(404, "Provider not found")
     with connect() as db:
         history_rows = db.execute("SELECT role,content,extra FROM conversation_messages WHERE agent_id=? ORDER BY id", (agent_id,)).fetchall()
-    messages: list[dict[str, Any]] = [{"role": "system", "content": "You are the user's personal agent. Use the provided tools only for work explicitly requested by the user. Never claim a tool succeeded unless its result confirms success."}]
+    system_prompt = "You are the user's personal agent. Use the provided tools only for work explicitly requested by the user. Never claim a tool succeeded unless its result confirms success."
+    skill_addendum = skill_prompt(enabled_skills(agent_id))
+    if skill_addendum:
+        system_prompt += "\n\n" + skill_addendum
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     for history in history_rows:
         item: dict[str, Any] = {"role": history["role"], "content": history["content"]}
         item.update(json.loads(history["extra"] or "{}"))

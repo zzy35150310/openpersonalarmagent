@@ -1,0 +1,7 @@
+{
+  "id": "workspace-review",
+  "name": "工作区检查",
+  "description": "按用户目标梳理授权工作区中的文件，再给出清晰的检查结论。",
+  "required_permissions": ["workspace.read"],
+  "entrypoint": "SKILL.md"
+}
