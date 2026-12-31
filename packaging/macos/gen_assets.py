@@ -1,4 +1,4 @@
-"""用 Pillow 代码生成 OPA 应用图标与 DMG 安装背景，不使用 AI 图片。
+"""用 Pillow 代码生成 Open Personal Agent（Open-Pagent）应用图标与 DMG 安装背景，不使用 AI 图片。
 
 图形与 static/opa-mark.svg 同构：
   断环（缺口在右上 -63°~-30°）+ 嵌在切口里的紫色圆点 + 胶囊眼 + 弧线微笑。
@@ -205,8 +205,8 @@ def build_background_png(output: Path) -> Path:
     background.alpha_composite(mark)
     draw = ImageDraw.Draw(background)
 
-    centered_text(draw, "OPA", 66 * K, font(LATIN_FONT, 34 * K), INK, width)
-    centered_text(draw, "开源个人智能体", 110 * K, font(CJK_FONT, 13 * K), (122, 120, 134, 255), width)
+    centered_text(draw, "Open Personal Agent", 64 * K, font(LATIN_FONT, 30 * K), INK, width)
+    centered_text(draw, "常用名 Open-Pagent · 开源个人智能体", 108 * K, font(CJK_FONT, 13 * K), (122, 120, 134, 255), width)
     draw.line((52 * K, 142 * K, 668 * K, 142 * K), fill=(35, 33, 46, 20), width=K)
 
     for cx in (170, 550):
@@ -217,9 +217,9 @@ def build_background_png(output: Path) -> Path:
     draw.line((292 * K, 230 * K, 404 * K, 230 * K), fill=PURPLE, width=4 * K)
     draw.polygon(((432 * K, 230 * K), (402 * K, 213 * K), (402 * K, 247 * K)), fill=PURPLE)
 
-    centered_text(draw, "将 OPA 拖入右侧 Applications 文件夹", 350 * K, font(CJK_FONT, 20 * K), INK, width)
+    centered_text(draw, "将 Open Personal Agent 拖入右侧 Applications 文件夹", 350 * K, font(CJK_FONT, 19 * K), INK, width)
     centered_text(draw, "拖动即安装 · 模型与数据由你自己掌握", 396 * K, font(CJK_FONT, 13 * K), (112, 110, 124, 255), width)
-    centered_text(draw, "首次打开如提示无法验证开发者，请在 OPA 上点右键 → 打开", 438 * K, font(CJK_FONT, 11 * K), (140, 138, 152, 255), width)
+    centered_text(draw, "首次打开如提示无法验证开发者，请在 Open Personal Agent 上点右键 → 打开", 438 * K, font(CJK_FONT, 10 * K), (140, 138, 152, 255), width)
     out = background.convert("RGB")
     out.save(output)
     return output

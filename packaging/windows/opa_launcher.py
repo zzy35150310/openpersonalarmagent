@@ -1,4 +1,4 @@
-"""OPA Windows 便携版启动器：启动本机服务并打开 Edge/Chrome 应用窗口。"""
+"""Open Personal Agent（Open-Pagent）Windows 便携版启动器：启动本机服务并打开 Edge/Chrome 应用窗口。"""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ def wait_and_open(port: int) -> None:
                     break
         except Exception:
             time.sleep(0.25)
-    open_app_window(f"http://127.0.0.1:{port}/?ui=opa-2027.01.01-f")
+    open_app_window(f"http://127.0.0.1:{port}/?ui=opa-2027.01.01-g")
 
 
 def main() -> None:

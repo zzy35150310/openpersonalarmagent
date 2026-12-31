@@ -31,14 +31,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         let appItem = NSMenuItem()
         mainMenu.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "关于 OPA", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: "关于 Open Personal Agent", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 OPA", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "隐藏 Open Personal Agent", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "隐藏其他", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(withTitle: "全部显示", action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 OPA", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出 Open Personal Agent", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
         let editItem = NSMenuItem()
@@ -91,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     func createWindow() {
         let rect = NSRect(x: 0, y: 0, width: 1320, height: 860)
         window = NSWindow(contentRect: rect, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-        window.title = "OPA · 开源个人智能体"
+        window.title = "Open Personal Agent · Open-Pagent"
         window.minSize = NSSize(width: 960, height: 640)
         window.center()
         window.setFrameAutosaveName("OPA.MainWindow")
@@ -104,7 +104,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         window.contentView = webView
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
-        webView.loadHTMLString(splashHTML(title: "正在启动 OPA…", detail: "首次启动需要几秒钟。"), baseURL: nil)
+        webView.loadHTMLString(splashHTML(title: "正在启动 Open-Pagent…", detail: "首次启动需要几秒钟。"), baseURL: nil)
     }
 
     // MARK: - Server process
@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
 
     func prepareServer() {
         guard let executable = serverBinaryURL(), FileManager.default.isExecutableFile(atPath: executable.path) else {
-            showFailure("找不到内置服务程序，请重新安装 OPA。")
+            showFailure("找不到内置服务程序，请重新安装 Open-Pagent。")
             return
         }
         // 每个 App 只使用自己内嵌的服务，绝不复用 8000 端口上的旧版本。
@@ -156,9 +156,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
                 if ready {
                     self.loadDashboard()
                 } else if attempt >= 150 {
-                    self.showFailure("OPA 服务启动超时，请查看日志：\(self.logURL.path)")
+                    self.showFailure("Open-Pagent 服务启动超时，请查看日志：\(self.logURL.path)")
                 } else if let process = self.serverProcess, !process.isRunning {
-                    self.showFailure("OPA 服务意外退出，请查看日志：\(self.logURL.path)")
+                    self.showFailure("Open-Pagent 服务意外退出，请查看日志：\(self.logURL.path)")
                 } else {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                         self.pollUntilReady(attempt: attempt + 1)
@@ -169,8 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     }
 
     func loadDashboard() {
-        guard let url = URL(string: "http://127.0.0.1:\(serverPort)/?ui=opa-2027.01.01-f") else { return }
-        window.title = "OPA · 开源个人智能体"
+        guard let url = URL(string: "http://127.0.0.1:\(serverPort)/?ui=opa-2027.01.01-g") else { return }
+        window.title = "Open Personal Agent · Open-Pagent"
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.timeoutInterval = 30
@@ -289,7 +289,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         html,body{height:100%;margin:0;background:#0d1015;color:#e7ebf2;font:14px -apple-system,"PingFang SC",sans-serif;display:flex;align-items:center;justify-content:center}
         .box{text-align:center;max-width:600px;padding:40px}h1{font-size:20px;margin:0 0 12px;color:#ff8c8c}p{color:#9aa7ba;line-height:1.7;margin:0;word-break:break-all}
         button{margin-top:22px;padding:8px 18px;border-radius:8px;border:1px solid #3a4658;background:#1c2432;color:#e7ebf2;font-size:13px;cursor:pointer}
-        </style></head><body><div class="box"><h1>OPA 服务未能正常启动</h1><p>\(escaped)</p><button onclick="fetch('http://127.0.0.1:\(serverPort)/health').then(()=>location.href='http://127.0.0.1:\(serverPort)/').catch(()=>location.reload())">重试</button></div></body></html>
+        </style></head><body><div class="box"><h1>Open-Pagent 服务未能正常启动</h1><p>\(escaped)</p><button onclick="fetch('http://127.0.0.1:\(serverPort)/health').then(()=>location.href='http://127.0.0.1:\(serverPort)/').catch(()=>location.reload())">重试</button></div></body></html>
         """
         webView.loadHTMLString(html, baseURL: nil)
     }

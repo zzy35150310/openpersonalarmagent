@@ -1,9 +1,10 @@
-OPA · 开源个人智能体（Windows 免安装 EXE 版）
+Open Personal Agent（常用名 Open-Pagent，简称 OPA）
+Windows 免安装 EXE 版
 ======================================
 
 使用方法：
 1. 把整个 OPA-Windows 文件夹解压到任意目录（不要只复制 OPA.exe）。
-2. 双击 OPA.exe 启动。OPA 会在本机启动服务，并自动用 Edge/Chrome 打开独立应用窗口。
+2. 双击 OPA.exe 启动。Open-Pagent 会在本机启动服务，并自动用 Edge/Chrome 打开独立应用窗口。
    （OPA.bat 是备用启动脚本；调试时用 OPA-debug.bat。）
 3. 第一次打开时在「设置 → 模型服务」里连接模型（本机 Ollama 或在线 API）。
 4. 手机远程：在「设置 → 远程邮箱」连接任意支持 IMAP/SMTP 的邮箱（163、QQ、139、Gmail 等），手机给该邮箱发主题以 OPA 开头的邮件即可。首次启动会先问你是否绑定云电脑，也可以先用本机模式。
