@@ -21,6 +21,16 @@ API 文档：`http://127.0.0.1:8000/docs`
 
 默认状态保存在 `state/opaa.db`，工作区根目录为 `workspaces/`。模型密钥保存在本机状态文件 `state/providers.json`（权限 `0600`，仅服务运行用户可读），请勿把该文件提交到版本库或分享给他人；生产部署需替换为系统密钥库等加密密钥存储。
 
+## macOS 安装包（DMG）
+
+`packaging/macos/build_dmg.sh` 会生成独立的 `OPAA.app`（Swift + WKWebView 壳应用，内置 PyInstaller 打包的控制面服务与 `node` 子命令）并制作 DMG 安装包：安装窗口带背景图与使用提示，`OPAA.app` 与 `Applications` 快捷方式按固定位置排布，卷和 App 均带图标。
+
+```bash
+packaging/macos/build_dmg.sh "$HOME/Desktop/OPAA-0.1.0-macOS-arm64.dmg"
+```
+
+打开 DMG 后将 `OPAA.app` 拖入 `Applications` 即可。双击启动后 App 会自动拉起内置服务（默认 `http://127.0.0.1:8000`，端口占用时顺延到 8001 等）并在窗口内打开工作台，退出 App 时自动结束内置服务。应用数据保存在 `~/Library/Application Support/OPAA`，服务日志位于 `~/Library/Logs/OPAA/server.log`。安装包为 ad-hoc 签名，若首次打开提示无法验证开发者，请在 `OPAA` 上点右键 → 打开。菜单「工具」→「显示本地节点命令」可查看用内置二进制启用本地节点（桌面截图/控制）的方法。
+
 ## Cloud/Local Node
 
 控制面生成一次性配对码：`POST /api/nodes/pairing-codes`。在对应电脑上使用连接器配对，并明确映射授权工作区：

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -26,7 +27,20 @@ from runtime.nodes.registry import choose_node, is_fresh, new_node_token, new_pa
 from runtime.nodes.workspace_snapshots import file_changes as node_file_changes, read_workspace as read_node_workspace
 from runtime.sandbox.docker import DockerSandbox, SandboxUnavailable
 
-ROOT = Path(os.getenv("OPAA_DATA_DIR", ".")).resolve()
+def default_root() -> Path:
+    env = os.getenv("OPAA_DATA_DIR")
+    if env:
+        return Path(env).resolve()
+    if getattr(sys, "frozen", False):
+        if sys.platform == "darwin":
+            return (Path.home() / "Library" / "Application Support" / "OPAA").resolve()
+        if sys.platform == "win32":
+            return (Path(os.getenv("APPDATA", str(Path.home()))) / "OPAA").resolve()
+        return (Path.home() / ".local" / "share" / "OPAA").resolve()
+    return Path(".").resolve()
+
+
+ROOT = default_root()
 DB_PATH = ROOT / "state" / "opaa.db"
 WORKSPACE_ROOT = ROOT / "workspaces"
 SKILLS_ROOT = ROOT / "skills"

@@ -7,6 +7,7 @@
 - 模型 Provider 配置持久化到 `state/providers.json`（`0600`），服务重启后自动恢复；列表不返回 API Key，支持删除。
 - 对话支持 OpenAI-compatible SSE 流式输出（`capabilities` 包含 `stream` 时启用），支持流式分片中的工具调用参数累积。
 - 桌面可选依赖补充 Pillow，修复 pyscreeze 无法截图的问题；已在 macOS 上用已配对 Local Node 完成真实桌面截图端到端验证。
+- macOS 安装包：`packaging/macos/build_dmg.sh` 生成带图标、背景、Applications 拖拽布局与卷图标的 DMG；`OPAA.app` 使用 Swift + WKWebView 壳，内置 PyInstaller 打包的控制面与节点 CLI；退出 App 自动结束内置服务。
 - 长期记忆（P1）：按 Agent 保存在 SQLite `memories` 表，工作台可查看、添加、删除；对话时最近 50 条注入系统提示词；内置 `memory_save` 工具允许模型在用户要求时主动记录长期偏好。
 - OpenAI-compatible 工具调用循环；内置工作区读取、工作区写入、Docker 沙盒命令。
 - 工具执行层检查工作区和终端权限；路径逃逸拒绝；工作区写入和沙盒命令之前自动创建检查点。
