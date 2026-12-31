@@ -84,6 +84,8 @@ class ToolExecutor:
             target = self._path(path)
             if not target.is_file():
                 raise FileNotFoundError(path)
+            if target.stat().st_size > 200_000:
+                raise ValueError("文件超过 200 KB 读取上限，请让用户缩小范围后再读取")
             return {"path": path, "content": target.read_text(encoding="utf-8")}
 
         if name == "workspace_write":

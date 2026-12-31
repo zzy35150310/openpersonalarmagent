@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import io
+import sys
 from typing import Any
 
 
@@ -11,11 +12,46 @@ class DesktopUnavailable(RuntimeError):
     """桌面自动化依赖或图形会话不可用。"""
 
 
+SCREEN_PERMISSION_HINT = "未授予「屏幕录制」权限：打开 系统设置 → 隐私与安全性 → 屏幕录制与系统音频，打开 OPA 的开关，然后重新打开 OPA。"
+ACCESSIBILITY_PERMISSION_HINT = "未授予「辅助功能」权限：打开 系统设置 → 隐私与安全性 → 辅助功能，打开 OPA 的开关后重试。"
+
+
+def macos_permission_state() -> tuple[bool | None, bool | None]:
+    """返回 macOS 的 (屏幕录制, 发送辅助功能事件/控制) 权限状态；非 macOS 返回 (None, None)。"""
+    if sys.platform != "darwin":
+        return None, None
+    try:
+        import Quartz
+    except Exception:
+        return None, None
+
+    def preflight(name: str) -> bool | None:
+        func = getattr(Quartz, name, None)
+        if func is None:
+            return None
+        try:
+            return bool(func())
+        except Exception:
+            return None
+
+    return preflight("CGPreflightScreenCaptureAccess"), preflight("CGPreflightPostEventAccess")
+
+
+def _require_permission(kind: str) -> None:
+    screen_ok, control_ok = macos_permission_state()
+    if kind == "screenshot":
+        if screen_ok is False:
+            raise DesktopUnavailable(SCREEN_PERMISSION_HINT)
+    else:
+        if control_ok is False:
+            raise DesktopUnavailable(ACCESSIBILITY_PERMISSION_HINT)
+
+
 def _backend() -> Any:
     try:
         import pyautogui
     except ImportError as exc:
-        raise DesktopUnavailable("未安装桌面依赖；在运行 Local Node 的 Python 环境执行 pip install -e '.[desktop]'") from exc
+        raise DesktopUnavailable("未安装桌面依赖；请重新安装 OPA 或执行 pip install -e '.[desktop]'") from exc
     except RuntimeError as exc:
         raise DesktopUnavailable("桌面依赖启动失败；请检查本机图形会话") from exc
     return pyautogui
@@ -36,12 +72,18 @@ def desktop_status() -> str:
             return "图形会话没有可用屏幕"
     except Exception as exc:
         return f"无法访问图形会话：{type(exc).__name__}"
-    return "桌面依赖与图形会话基础检测通过；系统辅助功能和屏幕录制权限需在实际操作时确认"
+    screen_ok, control_ok = macos_permission_state()
+    if screen_ok is False:
+        return "图形会话可用，但缺少 macOS「屏幕录制」权限：" + SCREEN_PERMISSION_HINT
+    if control_ok is False:
+        return "图形会话可用，但缺少 macOS「辅助功能」权限：" + ACCESSIBILITY_PERMISSION_HINT
+    return "桌面依赖与图形会话基础检测通过；系统辅助功能和屏幕录制权限已就绪"
 
 
 def perform_desktop_action(action: dict[str, Any]) -> dict[str, Any]:
     backend = _backend()
     kind = action.get("action")
+    _require_permission("screenshot" if kind == "screenshot" else "control")
     if kind == "screenshot":
         image = backend.screenshot()
         buffer = io.BytesIO()
