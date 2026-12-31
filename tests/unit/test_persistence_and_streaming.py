@@ -118,7 +118,7 @@ def test_history_endpoint_and_streaming_chat_with_tool_call(tmp_path, monkeypatc
     _FakeClient.calls = []
     monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", _FakeClient)
     with TestClient(app) as client:
-        agent = client.post("/api/agents", json={"name": "history-agent", "permissions": {"workspace.read": True, "workspace.write": True}}).json()
+        agent = client.post("/api/agents", json={"name": "history-agent", "approval_policy": "full", "permissions": {"workspace.read": True, "workspace.write": True}}).json()
         provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "k", "model": "chat-model", "capabilities": ["chat"]}).json()
         client.post(f"/api/agents/{agent['id']}/lifecycle/start")
         reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "记住这句话", "provider_id": provider["provider_id"]})
@@ -211,7 +211,7 @@ def test_memory_save_tool_call_persists_memory(tmp_path, monkeypatch):
 
     monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", SaveMemoryFakeClient)
     with TestClient(app) as client:
-        agent = client.post("/api/agents", json={"name": "memory-tool-agent"}).json()
+        agent = client.post("/api/agents", json={"name": "memory-tool-agent", "approval_policy": "full"}).json()
         provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "k", "model": "m", "capabilities": ["chat", "tool_calls"]}).json()
         client.post(f"/api/agents/{agent['id']}/lifecycle/start")
         reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "请记住项目代号是 OPAA", "provider_id": provider["provider_id"]})

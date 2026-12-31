@@ -50,7 +50,9 @@ def initialize() -> None:
     WORKSPACE_ROOT.mkdir(parents=True, exist_ok=True)
     with connect() as db:
         db.executescript("""
-        CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, workspace TEXT NOT NULL, node_preference TEXT NOT NULL, created_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS agents (id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL, workspace TEXT NOT NULL, node_preference TEXT NOT NULL, created_at TEXT NOT NULL, approval_policy TEXT NOT NULL DEFAULT 'manual', workspace_scope TEXT NOT NULL DEFAULT 'local_cloud');
+        CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, tool_name TEXT NOT NULL, arguments TEXT NOT NULL, status TEXT NOT NULL, remember INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, decided_at TEXT);
+        CREATE TABLE IF NOT EXISTS tool_grants (agent_id TEXT NOT NULL, tool_name TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(agent_id,tool_name));
         CREATE TABLE IF NOT EXISTS permissions (agent_id TEXT NOT NULL, capability TEXT NOT NULL, allowed INTEGER NOT NULL, PRIMARY KEY(agent_id, capability));
         CREATE TABLE IF NOT EXISTS checkpoints (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, created_at TEXT NOT NULL, snapshot TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT, kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -74,6 +76,14 @@ def initialize() -> None:
         for column, definition in migrations.items():
             if column not in columns:
                 db.execute(f"ALTER TABLE node_tasks ADD COLUMN {column} {definition}")
+        agent_columns = {row["name"] for row in db.execute("PRAGMA table_info(agents)")}
+        agent_migrations = {
+            "approval_policy": "TEXT NOT NULL DEFAULT 'manual'",
+            "workspace_scope": "TEXT NOT NULL DEFAULT 'local_cloud'",
+        }
+        for column, definition in agent_migrations.items():
+            if column not in agent_columns:
+                db.execute(f"ALTER TABLE agents ADD COLUMN {column} {definition}")
 
 
 @asynccontextmanager
@@ -100,7 +110,22 @@ def connect() -> sqlite3.Connection:
 class AgentCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     node_preference: Literal["local", "cloud", "auto"] = "auto"
-    permissions: dict[str, bool] = Field(default_factory=lambda: {"workspace.read": True, "workspace.write": False, "terminal.run": False, "network.access": False, "mcp.configure": False, "mcp.call": False})
+    permissions: dict[str, bool] = Field(default_factory=lambda: {"workspace.read": True, "workspace.write": False, "terminal.run": False, "network.access": False, "desktop.view": False, "desktop.control": False, "mcp.configure": False, "mcp.call": False})
+    approval_policy: Literal["deny", "manual", "auto", "full"] = "manual"
+    workspace_scope: Literal["all", "local_cloud", "local", "cloud"] = "local_cloud"
+
+
+class ApprovalPolicyUpdate(BaseModel):
+    approval_policy: Literal["deny", "manual", "auto", "full"]
+
+
+class WorkspaceScopeUpdate(BaseModel):
+    workspace_scope: Literal["all", "local_cloud", "local", "cloud"]
+
+
+class ApprovalDecision(BaseModel):
+    decision: Literal["allow", "deny"]
+    remember: bool = False
 
 
 class ProviderConfig(BaseModel):
@@ -229,6 +254,103 @@ def tool_permission(agent_id: str, capability: str) -> None:
         require_permission(agent_id, capability)
     except HTTPException as exc:
         raise PermissionError(f"Permission denied: {capability}") from exc
+
+
+APPROVAL_TIMEOUT_SECONDS = float(os.getenv("OPAA_APPROVAL_TIMEOUT", "300"))
+AUTO_APPROVED_TOOLS = {"workspace_read", "memory_save"}
+
+
+def required_capabilities_for_tool(tool_name: str, arguments: dict[str, Any], is_mcp: bool = False) -> list[str]:
+    if is_mcp:
+        return ["mcp.call"]
+    if tool_name == "workspace_read":
+        return ["workspace.read"]
+    if tool_name == "workspace_write":
+        return ["workspace.write"]
+    if tool_name == "sandbox_command":
+        caps = ["terminal.run"]
+        if bool(arguments.get("network", False)):
+            caps.append("network.access")
+        return caps
+    if tool_name == "local_desktop":
+        return ["desktop.view" if arguments.get("action") == "screenshot" else "desktop.control"]
+    if tool_name == "memory_save":
+        return []
+    return []
+
+
+def grant_capabilities(agent_id: str, capabilities: list[str]) -> None:
+    if not capabilities:
+        return
+    with connect() as db:
+        db.executemany(
+            "INSERT INTO permissions VALUES(?,?,1) ON CONFLICT(agent_id,capability) DO UPDATE SET allowed=1",
+            [(agent_id, capability) for capability in capabilities],
+        )
+
+
+def has_tool_grant(agent_id: str, tool_name: str) -> bool:
+    with connect() as db:
+        row = db.execute("SELECT 1 FROM tool_grants WHERE agent_id=? AND tool_name=?", (agent_id, tool_name)).fetchone()
+    return row is not None
+
+
+def add_tool_grant(agent_id: str, tool_name: str) -> None:
+    with connect() as db:
+        db.execute("INSERT OR IGNORE INTO tool_grants(agent_id,tool_name,created_at) VALUES(?,?,?)", (agent_id, tool_name, now()))
+
+
+async def wait_for_approval(agent_id: str, tool_name: str, arguments: dict[str, Any]) -> tuple[bool, str, bool]:
+    approval_id = str(uuid.uuid4())
+    with connect() as db:
+        db.execute(
+            "INSERT INTO approvals(id,agent_id,tool_name,arguments,status,remember,created_at) VALUES(?,?,?,?,?,?,?)",
+            (approval_id, agent_id, tool_name, json.dumps(arguments, ensure_ascii=False), "pending", 0, now()),
+        )
+    await emit(agent_id, "approval.requested", {"approval_id": approval_id, "tool_name": tool_name, "arguments": arguments})
+    deadline = asyncio.get_running_loop().time() + APPROVAL_TIMEOUT_SECONDS
+    while asyncio.get_running_loop().time() < deadline:
+        with connect() as db:
+            row = db.execute("SELECT status,remember FROM approvals WHERE id=?", (approval_id,)).fetchone()
+        if row is None:
+            return False, approval_id, False
+        if row["status"] in {"allowed", "denied"}:
+            return row["status"] == "allowed", approval_id, bool(row["remember"])
+        await asyncio.sleep(0.2)
+    with connect() as db:
+        db.execute("UPDATE approvals SET status='expired',decided_at=? WHERE id=? AND status='pending'", (now(), approval_id))
+    await emit(agent_id, "approval.resolved", {"approval_id": approval_id, "tool_name": tool_name, "decision": "deny", "remember": False})
+    return False, approval_id, False
+
+
+async def authorize_tool_call(agent_id: str, tool_name: str, arguments: dict[str, Any], is_mcp: bool = False) -> dict[str, Any] | None:
+    agent = agent_row(agent_id)
+    policy = agent["approval_policy"]
+    if policy == "deny":
+        return {"error": "approval_policy_denied", "message": "当前授权策略为“全部指令不允许”，已拒绝执行该工具。"}
+    required = required_capabilities_for_tool(tool_name, arguments, is_mcp=is_mcp)
+    missing = [capability for capability in required if not _capability_allowed(agent_id, capability)]
+    if policy == "full":
+        grant_capabilities(agent_id, missing)
+        return None
+    if not missing:
+        if policy == "auto" and tool_name in AUTO_APPROVED_TOOLS:
+            return None
+        if has_tool_grant(agent_id, tool_name):
+            return None
+    allowed, approval_id, remember = await wait_for_approval(agent_id, tool_name, arguments)
+    if not allowed:
+        return {"error": "approval_denied", "message": f"用户未批准执行工具 {tool_name}。", "approval_id": approval_id}
+    grant_capabilities(agent_id, missing)
+    if remember:
+        add_tool_grant(agent_id, tool_name)
+    return None
+
+
+def _capability_allowed(agent_id: str, capability: str) -> bool:
+    with connect() as db:
+        row = db.execute("SELECT allowed FROM permissions WHERE agent_id=? AND capability=?", (agent_id, capability)).fetchone()
+    return bool(row and row[0])
 
 
 def available_skills() -> tuple[list[Skill], list[str]]:
@@ -429,6 +551,12 @@ async def create_node_task_record(agent_id: str, body: NodeTaskCreate, target_no
         preference = "local"
     else:
         preference = body.node_preference if body.node_preference != "auto" else agent["node_preference"]
+    scope = agent["workspace_scope"] if "workspace_scope" in agent.keys() else "all"
+    scope_kinds = {"all": None, "local_cloud": {"local", "cloud"}, "local": {"local"}, "cloud": {"cloud"}}.get(scope)
+    if scope in ("local", "cloud"):
+        preference = scope
+    elif scope == "local_cloud" and preference not in ("local", "cloud"):
+        preference = "auto"
     recovered = recover_stale_nodes()
     with connect() as db:
         raw_nodes = db.execute("SELECT n.* FROM nodes n JOIN node_credentials c ON c.node_id=n.id WHERE c.revoked_at IS NULL").fetchall()
@@ -437,6 +565,8 @@ async def create_node_task_record(agent_id: str, body: NodeTaskCreate, target_no
         data = dict(row)
         data["decoded_metadata"] = json.loads(row["metadata"])
         if not is_fresh(row["updated_at"]):
+            continue
+        if scope_kinds is not None and row["kind"] not in scope_kinds:
             continue
         if target_node_id and row["id"] != target_node_id:
             continue
@@ -563,10 +693,11 @@ def create_agent(body: AgentCreate) -> dict[str, Any]:
     agent_id = str(uuid.uuid4())
     workspace = agent_id
     (WORKSPACE_ROOT / workspace).mkdir(parents=True, exist_ok=True)
+    current = now()
     with connect() as db:
-        db.execute("INSERT INTO agents VALUES(?,?,?,?,?,?)", (agent_id, body.name, "Ready", workspace, body.node_preference, now()))
+        db.execute("INSERT INTO agents(id,name,state,workspace,node_preference,created_at,approval_policy,workspace_scope) VALUES(?,?,?,?,?,?,?,?)", (agent_id, body.name, "Ready", workspace, body.node_preference, current, body.approval_policy, body.workspace_scope))
         db.executemany("INSERT INTO permissions VALUES(?,?,?)", [(agent_id, key, int(value)) for key, value in body.permissions.items()])
-    return {"id": agent_id, "name": body.name, "state": "Ready", "workspace": workspace, "node_preference": body.node_preference, "permissions": body.permissions}
+    return {"id": agent_id, "name": body.name, "state": "Ready", "workspace": workspace, "node_preference": body.node_preference, "approval_policy": body.approval_policy, "workspace_scope": body.workspace_scope, "permissions": body.permissions}
 
 
 @app.get("/api/agents")
@@ -691,6 +822,79 @@ def set_permissions(agent_id: str, permissions: dict[str, bool]) -> dict[str, bo
     return permissions
 
 
+@app.put("/api/agents/{agent_id}/approval-policy")
+async def set_approval_policy(agent_id: str, body: ApprovalPolicyUpdate) -> dict[str, str]:
+    agent_row(agent_id)
+    with connect() as db:
+        db.execute("UPDATE agents SET approval_policy=? WHERE id=?", (body.approval_policy, agent_id))
+    await emit(agent_id, "agent.approval_policy_changed", {"approval_policy": body.approval_policy})
+    return {"agent_id": agent_id, "approval_policy": body.approval_policy}
+
+
+@app.put("/api/agents/{agent_id}/workspace-scope")
+async def set_workspace_scope(agent_id: str, body: WorkspaceScopeUpdate) -> dict[str, str]:
+    agent_row(agent_id)
+    with connect() as db:
+        db.execute("UPDATE agents SET workspace_scope=? WHERE id=?", (body.workspace_scope, agent_id))
+    await emit(agent_id, "agent.workspace_scope_changed", {"workspace_scope": body.workspace_scope})
+    return {"agent_id": agent_id, "workspace_scope": body.workspace_scope}
+
+
+@app.get("/api/agents/{agent_id}/tool-grants")
+def list_tool_grants(agent_id: str) -> list[dict[str, str]]:
+    agent_row(agent_id)
+    with connect() as db:
+        rows = db.execute("SELECT tool_name,created_at FROM tool_grants WHERE agent_id=? ORDER BY created_at", (agent_id,)).fetchall()
+    return [{"tool_name": row["tool_name"], "created_at": row["created_at"]} for row in rows]
+
+
+@app.delete("/api/agents/{agent_id}/tool-grants/{tool_name}")
+async def remove_tool_grant(agent_id: str, tool_name: str) -> dict[str, str]:
+    agent_row(agent_id)
+    with connect() as db:
+        db.execute("DELETE FROM tool_grants WHERE agent_id=? AND tool_name=?", (agent_id, tool_name))
+    await emit(agent_id, "agent.tool_grant_removed", {"tool_name": tool_name})
+    return {"tool_name": tool_name, "status": "removed"}
+
+
+@app.get("/api/agents/{agent_id}/approvals")
+def list_approvals(agent_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    agent_row(agent_id)
+    limit = max(1, min(limit, 200))
+    with connect() as db:
+        rows = db.execute("SELECT * FROM approvals WHERE agent_id=? ORDER BY created_at DESC LIMIT ?", (agent_id, limit)).fetchall()
+    return [
+        {
+            "approval_id": row["id"],
+            "agent_id": row["agent_id"],
+            "tool_name": row["tool_name"],
+            "arguments": json.loads(row["arguments"] or "{}"),
+            "status": row["status"],
+            "remember": bool(row["remember"]),
+            "created_at": row["created_at"],
+            "decided_at": row["decided_at"],
+        }
+        for row in rows
+    ]
+
+
+@app.post("/api/approvals/{approval_id}/decision")
+async def decide_approval(approval_id: str, body: ApprovalDecision) -> dict[str, Any]:
+    with connect() as db:
+        row = db.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Approval not found")
+    if row["status"] != "pending":
+        raise HTTPException(409, f"Approval already {row['status']}")
+    status = "allowed" if body.decision == "allow" else "denied"
+    with connect() as db:
+        db.execute("UPDATE approvals SET status=?,decided_at=?,remember=? WHERE id=? AND status='pending'", (status, now(), int(body.remember), approval_id))
+    if status == "allowed" and body.remember:
+        add_tool_grant(row["agent_id"], row["tool_name"])
+    await emit(row["agent_id"], "approval.resolved", {"approval_id": approval_id, "tool_name": row["tool_name"], "decision": body.decision, "remember": body.remember})
+    return {"approval_id": approval_id, "status": status, "remember": body.remember}
+
+
 @app.post("/api/providers")
 async def configure_provider(body: ProviderConfig) -> dict[str, Any]:
     if body.preset_id not in PROVIDER_CATALOG:
@@ -774,14 +978,9 @@ async def chat(agent_id: str, body: ChatRequest) -> dict[str, Any]:
     mcp_stack = AsyncExitStack()
     await mcp_stack.__aenter__()
     try:
-        if use_tools:
-            try:
-                tool_permission(agent_id, "mcp.call")
-            except PermissionError:
-                pass
-            else:
-                mcp_definitions, mcp_targets = await discover_agent_mcp_tools(agent_id, mcp_stack)
-                tool_definitions.extend(mcp_definitions)
+        if use_tools and (_capability_allowed(agent_id, "mcp.call") or row["approval_policy"] == "full"):
+            mcp_definitions, mcp_targets = await discover_agent_mcp_tools(agent_id, mcp_stack)
+            tool_definitions.extend(mcp_definitions)
         async with httpx.AsyncClient(timeout=90) as client:
             for _ in range(8):
                 if config.api_format == "responses":
@@ -838,7 +1037,10 @@ async def chat(agent_id: str, body: ChatRequest) -> dict[str, Any]:
                     await emit(agent_id, "tool.started", {"name": tool_name})
                     try:
                         arguments = json.loads(function.get("arguments") or "{}")
-                        if tool_name == "sandbox_command":
+                        denial = await authorize_tool_call(agent_id, tool_name, arguments, is_mcp=tool_name in mcp_targets)
+                        if denial is not None:
+                            result_data = denial
+                        elif tool_name == "sandbox_command":
                             try:
                                 tool_permission(agent_id, "terminal.run")
                                 if bool(arguments.get("network", False)):

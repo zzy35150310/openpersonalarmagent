@@ -63,7 +63,7 @@ def test_chat_tool_loop_writes_file_then_returns_model_answer(tmp_path, monkeypa
 
     monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", FakeClient)
     with TestClient(app) as client:
-        agent = client.post("/api/agents", json={"name": "tool-agent", "permissions": {"workspace.read": True, "workspace.write": True}}).json()
+        agent = client.post("/api/agents", json={"name": "tool-agent", "approval_policy": "full", "permissions": {"workspace.read": True, "workspace.write": True}}).json()
         provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "test-key", "model": "test-model", "capabilities": ["chat", "tool_calls"]}).json()
         client.post(f"/api/agents/{agent['id']}/lifecycle/start")
         reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "创建 hello.txt", "provider_id": provider["provider_id"]})
@@ -111,7 +111,7 @@ def test_chat_passes_local_screenshot_as_visual_input(tmp_path, monkeypatch):
 
     monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", FakeClient)
     with TestClient(app) as client:
-        agent = client.post("/api/agents", json={"name": "visual-agent", "permissions": {"desktop.view": True}}).json()
+        agent = client.post("/api/agents", json={"name": "visual-agent", "approval_policy": "full", "permissions": {"desktop.view": True}}).json()
         provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "test-key", "model": "vision-model", "capabilities": ["chat", "tool_calls", "vision"]}).json()
         client.post(f"/api/agents/{agent['id']}/lifecycle/start")
         reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "看看屏幕", "provider_id": provider["provider_id"]})
@@ -156,7 +156,7 @@ def test_chat_does_not_send_screenshot_base64_to_nonvision_model(tmp_path, monke
 
     monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", FakeClient)
     with TestClient(app) as client:
-        agent = client.post("/api/agents", json={"name": "text-only-agent", "permissions": {"desktop.view": True}}).json()
+        agent = client.post("/api/agents", json={"name": "text-only-agent", "approval_policy": "full", "permissions": {"desktop.view": True}}).json()
         provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "test-key", "model": "text-model", "capabilities": ["chat", "tool_calls"]}).json()
         client.post(f"/api/agents/{agent['id']}/lifecycle/start")
         reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "看看屏幕", "provider_id": provider["provider_id"]})
@@ -217,7 +217,7 @@ def test_mcp_server_permissions_and_tool_call_flow(tmp_path, monkeypatch):
         denied = client.post("/api/agents", json={"name": "mcp-denied"}).json()
         assert client.get(f"/api/agents/{denied['id']}/mcp/servers").status_code == 403
 
-        agent = client.post("/api/agents", json={"name": "mcp-agent", "permissions": {"workspace.read": True, "mcp.configure": True, "mcp.call": True}}).json()
+        agent = client.post("/api/agents", json={"name": "mcp-agent", "approval_policy": "full", "permissions": {"workspace.read": True, "mcp.configure": True, "mcp.call": True}}).json()
         configured = client.post(f"/api/agents/{agent['id']}/mcp/servers", json={"name": "Test tools", "command": "python", "args": ["-c", "server"], "env_refs": {"API_KEY": "OPAA_TEST_API_KEY"}})
         assert configured.status_code == 200
         assert configured.json()["tool_names"] == ["lookup"]
