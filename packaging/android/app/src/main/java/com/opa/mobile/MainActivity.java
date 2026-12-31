@@ -24,7 +24,7 @@ import android.widget.Toast;
 
 public class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 2107;
-    private static final String HOME_URL = "file:///android_asset/home.html";
+    private static final String HOME_URL = "https://opazzy.pythonanywhere.com/";
 
     private WebView webView;
     private SharedPreferences prefs;
@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
         settings.setLoadWithOverviewMode(true);
         settings.setUseWideViewPort(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
-        settings.setUserAgentString(settings.getUserAgentString() + " OPAMobile/1.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " OPAMobile/1.1");
 
         webView.addJavascriptInterface(new Bridge(), "OPABridge");
         webView.setWebViewClient(new WebViewClient() {
@@ -194,7 +194,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public String getVersion() {
-            return "1.0";
+            return "1.1";
         }
 
         @JavascriptInterface

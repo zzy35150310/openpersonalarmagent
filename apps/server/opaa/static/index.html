@@ -553,6 +553,7 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
     <button class="settings-tab active" data-tab="models" onclick="switchSettingsTab('models')">模型服务</button>
     <button class="settings-tab" data-tab="appearance" onclick="switchSettingsTab('appearance')">外观与配色</button>
     <button class="settings-tab" data-tab="nodes" onclick="switchSettingsTab('nodes')">执行节点</button>
+    <button class="settings-tab" data-tab="relay" onclick="switchSettingsTab('relay')">官方服务器</button>
     <button class="settings-tab" data-tab="email" onclick="switchSettingsTab('email')">远程邮箱</button>
     <button class="settings-tab" data-tab="skills" onclick="switchSettingsTab('skills')">Skills 与 MCP</button>
     <button class="settings-tab" data-tab="plugins" onclick="switchSettingsTab('plugins')">插件</button>
@@ -597,6 +598,37 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
       <div id="nodeList" class="event-list"><div class="empty">暂无已登记节点</div></div>
       <div class="setting-actions"><button onclick="makePairingCode()">生成节点配对码</button><button class="quiet" onclick="testLocalScreen()">测试屏幕截图</button></div>
       <pre id="pairingResult" class="hidden pairing-result"></pre>
+    </section>
+    <section class="settings-pane" data-pane="relay">
+      <h3>官方服务器（手机远程操控）</h3>
+      <p class="settings-desc">已部署到你的 PythonAnywhere 官方服务器（纯标准库 WSGI 后端，已开源在仓库的 <code>cloud_server/</code>）。电脑端 OPA 会自动轮询服务器：手机打开官方服务器网页，输入访问令牌就能给电脑发指令、看回复，不用装 APK，也不用折腾内网穿透。</p>
+      <div class="setting-row"><span>连接状态</span><b id="relayStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">检查中…</b></div>
+      <div class="setting-row"><span>电脑在线</span><b id="relayDesktop" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">未连接</b></div>
+      <div class="cloud-form email-pane" style="margin-top:12px">
+        <input id="relayUrl" value="https://opazzy.pythonanywhere.com" placeholder="官方服务器地址" autocomplete="off">
+        <input id="relayTokenInput" type="password" placeholder="访问令牌（由服务器 config.json 提供）" autocomplete="off">
+        <div class="cloud-row">
+          <input id="relayPoll" placeholder="每几秒轮询" value="8" inputmode="numeric" style="width:112px;flex:none">
+          <select id="relayAgent" title="执行指令的 Agent"><option value="">最新创建的 Agent</option></select>
+          <select id="relayProvider" title="执行指令的模型"><option value="">默认模型</option></select>
+        </div>
+        <div class="cloud-error" id="relayError"></div>
+        <div class="setting-actions" style="margin:0">
+          <button class="primary" id="relayConnectBtn" onclick="connectOfficialRelay()">保存并连接官方服务器</button>
+          <button onclick="checkOfficialRelayNow()">立即检查指令</button>
+          <button class="quiet" onclick="copyRelayLink()">复制手机端网址</button>
+          <button class="quiet" onclick="copyRelayToken()">复制访问令牌</button>
+          <button class="quiet danger" onclick="disconnectOfficialRelay()">断开</button>
+        </div>
+        <div id="relayResult" class="cloud-tip" style="display:none;white-space:pre-wrap"></div>
+      </div>
+      <div class="cloud-tip" style="margin-top:14px">
+        <b>手机端怎么用：</b><br>
+        1. 手机浏览器打开 <b id="relayMobileLink">https://opazzy.pythonanywhere.com</b>（不需要安装新版 APK）。<br>
+        2. 点「复制访问令牌」，粘贴到手机页面里点连接；令牌只保存在手机浏览器本地。<br>
+        3. 电脑端 OPA 保持运行即可自动接收并执行指令。<br>
+        4. 涉及敏感工具调用时，请把 Agent 授权策略设为「自动检查是否授权」或「完全授权」。
+      </div>
     </section>
     <section class="settings-pane" data-pane="email">
       <h3>邮箱中继（手机远程 + 传文件）</h3>
@@ -906,9 +938,9 @@ function toast(s){const e=document.querySelector('#toast');e.textContent=s;e.sty
 function fillPrompt(s){document.querySelector('#prompt').value=s;document.querySelector('#prompt').focus()}
 const approvalLabels={deny:'全部指令不允许',manual:'需要手动授权',auto:'自动检查是否授权',full:'完全授权'};const scopeLabels={all:'全部电脑',local_cloud:'云电脑 + 本地电脑',local:'仅本地电脑',cloud:'仅云电脑'};function updateAgentSub(){if(!selected)return;document.querySelector('#mainSub').textContent=`个人智能体 · ${(approvalLabels[selected.approval_policy]||'需要手动授权')}`}
 const stateLabels={Ready:'待命',Running:'运行中',Paused:'已暂停',Completed:'已结束',Cancelled:'已取消'};
-function openSettings(tab){document.querySelector('#settingsModal').style.display='grid';if(tab)switchSettingsTab(tab);refreshProviderList();refreshNodes();refreshSkills();refreshMcpServers();refreshCheckpoints();refreshMemories();refreshGrants();refreshTasks();refreshPlugins();refreshGithubStatus();refreshAgentsMd();refreshPermissions();refreshLocalDesktop();refreshCloudStatus();refreshEmailStatus(true)}
+function openSettings(tab){document.querySelector('#settingsModal').style.display='grid';if(tab)switchSettingsTab(tab);refreshProviderList();refreshNodes();refreshSkills();refreshMcpServers();refreshCheckpoints();refreshMemories();refreshGrants();refreshTasks();refreshPlugins();refreshGithubStatus();refreshAgentsMd();refreshPermissions();refreshLocalDesktop();refreshCloudStatus();refreshOfficialRelayStatus(true);refreshEmailStatus(true)}
 function closeSettings(){document.querySelector('#settingsModal').style.display='none'}
-function switchSettingsTab(name){document.querySelectorAll('.settings-tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));document.querySelectorAll('.settings-pane').forEach(p=>p.classList.toggle('active',p.dataset.pane===name));if(name==='plugins')refreshGithubStatus();if(name==='agentsmd')refreshAgentsMd();if(name==='appearance')renderThemeOptions()}
+function switchSettingsTab(name){document.querySelectorAll('.settings-tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));document.querySelectorAll('.settings-pane').forEach(p=>p.classList.toggle('active',p.dataset.pane===name));if(name==='plugins')refreshGithubStatus();if(name==='agentsmd')refreshAgentsMd();if(name==='appearance')renderThemeOptions();if(name==='relay')refreshOfficialRelayStatus(true)}
 async function refreshProviderList(){const box=document.querySelector('#providerList');if(!box)return;try{const items=await api('/api/providers');box.innerHTML=items.length?items.map(p=>`<div class="setting-item"><div><b>${esc(p.provider_name)}</b><div class="muted" style="margin-top:3px">${esc(p.model)} · ${esc(p.api_format)} · ${(p.capabilities||[]).map(esc).join(' / ')}</div></div><button class="quiet danger" onclick="deleteProvider('${p.provider_id}')">删除</button></div>`).join(''):'<div class="empty">还没有配置模型</div>'}catch(e){box.innerHTML=`<div class="empty">${esc(e.message)}</div>`}}
 async function deleteProvider(id){if(!confirm('删除这个模型服务配置？'))return;try{await api(`/api/providers/${id}`,{method:'DELETE'});await refreshProviders();toast('模型服务已删除')}catch(e){toast(e.message)}}
 async function saveApprovalPolicy(){if(!selected)return toast('请先选择 Agent');const value=document.querySelector('#approvalPolicy').value;try{await api(`/api/agents/${selected.id}/approval-policy`,{method:'PUT',body:JSON.stringify({approval_policy:value})});selected.approval_policy=value;updateAgentSub();toast('授权策略：'+approvalLabels[value])}catch(e){document.querySelector('#approvalPolicy').value=selected.approval_policy||'manual';toast(e.message)}}
@@ -1087,6 +1119,94 @@ async function disconnectCloud(){
   if(!confirm('断开并删除本机保存的云服务器登录信息？'))return;
   try{await api('/api/cloud/connect',{method:'DELETE'});await refreshCloudStatus();toast('已断开云服务器')}catch(e){toast(e.message)}
 }
+let relayStatus={configured:false};
+function fillRelaySelects(){
+  const a=document.querySelector('#relayAgent'),p=document.querySelector('#relayProvider');if(!a||!p)return;
+  const av=a.value||relayStatus.agent_id||'';const pv=p.value||relayStatus.provider_id||'';
+  a.innerHTML='<option value="">最新创建的 Agent</option>'+agents.map(x=>`<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('');
+  p.innerHTML='<option value="">默认模型</option>'+providers.map(x=>`<option value="${esc(x.provider_id)}">${esc(x.model||x.provider_name||x.provider_id)}</option>`).join('');
+  if([...a.options].some(o=>o.value===av))a.value=av;
+  if([...p.options].some(o=>o.value===pv))p.value=pv;
+}
+function updateRelayUI(info){
+  relayStatus=info||relayStatus;
+  const box=document.querySelector('#relayStatus');if(!box)return;
+  if(!relayStatus.configured){box.textContent='未连接';document.querySelector('#relayDesktop').textContent='未连接';return}
+  let text='已连接 '+relayStatus.url;
+  if(relayStatus.last_error)text+=' · 最近错误：'+relayStatus.last_error;
+  if(relayStatus.last_command)text+=' · 最近指令：'+relayStatus.last_command;
+  if(relayStatus.processed_total)text+=' · 已执行 '+relayStatus.processed_total+' 条';
+  box.textContent=text;
+  const d=document.querySelector('#relayDesktop');
+  d.textContent=relayStatus.desktop_online?('在线（每 '+relayStatus.poll_seconds+' 秒轮询）'):'离线 / 等待首次轮询';
+  d.style.color=relayStatus.desktop_online?'var(--ok)':'var(--danger)';
+  const link=document.querySelector('#relayMobileLink');if(link&&relayStatus.url){link.textContent=relayStatus.url;link.href=relayStatus.url}
+}
+async function refreshOfficialRelayStatus(populate){
+  try{
+    const info=await api('/api/relay/status');
+    relayStatus=info;fillRelaySelects();
+    if(populate){
+      const url=document.querySelector('#relayUrl'),tok=document.querySelector('#relayTokenInput'),poll=document.querySelector('#relayPoll');
+      if(info.configured){
+        if(url&&!url.value)url.value=info.url||'https://opazzy.pythonanywhere.com';
+        if(tok)tok.value=info.token||'';
+        if(poll)poll.value=info.poll_seconds||8;
+        const a=document.querySelector('#relayAgent'),p=document.querySelector('#relayProvider');
+        if(info.agent_id&&[...a.options].some(o=>o.value===info.agent_id))a.value=info.agent_id;
+        if(info.provider_id&&[...p.options].some(o=>o.value===info.provider_id))p.value=info.provider_id;
+      }
+    }
+    updateRelayUI(info);return info;
+  }catch(e){const b=document.querySelector('#relayStatus');if(b)b.textContent=e.message;return relayStatus}
+}
+async function connectOfficialRelay(){
+  const url=document.querySelector('#relayUrl').value.trim();
+  const token=document.querySelector('#relayTokenInput').value.trim();
+  const poll_seconds=Number(document.querySelector('#relayPoll').value||8);
+  const agent_id=document.querySelector('#relayAgent')?.value||'',provider_id=document.querySelector('#relayProvider')?.value||'';
+  const err=document.querySelector('#relayError'),btn=document.querySelector('#relayConnectBtn'),result=document.querySelector('#relayResult');
+  err.textContent='';result.style.display='none';
+  if(!url){err.textContent='请填写官方服务器地址';return}
+  if(!token){err.textContent='请填写访问令牌';return}
+  btn.disabled=true;btn.textContent='正在测试官方服务器…';
+  try{
+    const info=await api('/api/relay/connect',{method:'POST',body:JSON.stringify({url,token,agent_id:agent_id||null,provider_id:provider_id||null,poll_seconds})});
+    relayStatus=info;updateRelayUI(info);
+    result.style.display='block';result.textContent=`官方服务器已连接：${info.url}\n手机端打开这个网址，粘贴访问令牌即可远程操控电脑上的 OPA。`;
+    toast('官方服务器已连接',4200);
+  }catch(e){err.textContent=e.message||'连接失败';toast(e.message||'连接失败',4200)}
+  finally{btn.disabled=false;btn.textContent='保存并连接官方服务器'}
+}
+async function checkOfficialRelayNow(){
+  const box=document.querySelector('#relayResult'),err=document.querySelector('#relayError');err.textContent='';
+  if(!relayStatus.configured){err.textContent='请先保存并连接官方服务器';return}
+  box.style.display='block';box.textContent='正在向官方服务器轮询指令…';
+  try{
+    const res=await api('/api/relay/check',{method:'POST'});
+    if(res.processed){box.textContent=`已执行一条指令${res.ok?'':'（出错）'}：\n${res.reply_preview||''}`}
+    else{box.textContent='已连接官方服务器，目前没有待执行指令。'}
+    await refreshOfficialRelayStatus(false);
+  }catch(e){box.textContent='';err.textContent=e.message||'检查失败'}
+}
+async function disconnectOfficialRelay(){
+  if(!relayStatus.configured)return toast('当前没有连接官方服务器');
+  if(!confirm('断开本机与官方服务器的连接并删除本机保存的访问令牌？'))return;
+  try{
+    await api('/api/relay',{method:'DELETE'});
+    relayStatus={configured:false};document.querySelector('#relayTokenInput').value='';document.querySelector('#relayResult').style.display='none';
+    await refreshOfficialRelayStatus(false);toast('已断开官方服务器');
+  }catch(e){toast(e.message)}
+}
+async function copyRelayLink(){
+  const url=(relayStatus.configured&&relayStatus.url)||document.querySelector('#relayUrl').value.trim()||'https://opazzy.pythonanywhere.com';
+  try{await navigator.clipboard.writeText(url);toast('已复制手机端网址：'+url)}catch{toast(url,5200)}
+}
+async function copyRelayToken(){
+  const token=(relayStatus.configured&&relayStatus.token)||document.querySelector('#relayTokenInput').value.trim();
+  if(!token)return toast('还没有访问令牌，请先连接官方服务器');
+  try{await navigator.clipboard.writeText(token);toast('已复制访问令牌，去手机网页粘贴连接')}catch{toast('复制失败，请手动选中令牌复制',4200)}
+}
 let emailStatus={configured:false};
 const EMAIL_PRESETS={
   '163.com':['imap.163.com','993','smtp.163.com','465'],
@@ -1222,7 +1342,7 @@ async function initCloudOnboarding(){
   let skipped=false;try{skipped=localStorage.getItem('opa-cloud-onboard-skipped')==='1'}catch{}
   if(!skipped)setTimeout(()=>openCloudModal(true),350);
 }
-function addEvent(e){if(e.agent_id&&e.agent_id!==selected?.id)return;events++;document.querySelector('#eventCount').textContent=events;const box=document.querySelector('#eventList');if(events===1)box.innerHTML='';const labels={'model.error':'模型请求失败','model.request_failed':'模型请求失败','approval.requested':'等待你的授权','approval.resolved':'授权已处理','agent.approval_policy_changed':'授权策略已更改','agent.workspace_scope_changed':'工作区范围已更改','agent.tool_grant_removed':'已移除工具授权','memory.saved':'长期记忆已保存','memory.deleted':'长期记忆已删除','agent.conversation_cleared':'对话已清空','provider.configured':'模型已连接','provider.removed':'模型已移除','agent.message_received':'收到新消息','agent.response':'生成回复','plugin.installed':'插件已安装','plugin.removed':'插件已卸载','agent.plugin_toggled':'插件状态已更改','cloud.connected':'云服务器已连接','cloud.deployed':'云端 OPA 已部署','cloud.disconnected':'云服务器已断开','email.connected':'远程邮箱已连接','email.disconnected':'远程邮箱已断开','email.command_received':'收到手机邮件指令','email.reply_sent':'已发送邮件','agent.state_changed':'Agent 状态变化','tool.started':'开始调用工具','tool.finished':'工具执行结束','node_task.queued':'节点任务已排队','node_task.started':'节点开始执行任务','node_task.completed':'节点任务已完成','node_task.failed':'节点任务失败','node.disconnected':'执行节点已断开','node.revoked':'节点授权已撤销','workspace.checkpoint_created':'已创建工作区检查点','workspace.node_checkpoint_created':'已创建节点工作区快照','workspace.file_changed':'工作区文件已修改','workspace.checkpoint_restored':'工作区检查点已恢复','mcp.server_added':'MCP 服务已添加','mcp.server_removed':'MCP 服务已移除','mcp.server_unavailable':'MCP 服务暂不可用'};const row=document.createElement('div');row.className='event';row.innerHTML=`<time>${new Date(e.created_at).toLocaleTimeString()}</time>${esc(labels[e.kind]||e.kind)}${e.payload?.name?'：'+esc(e.payload.name):''}${e.payload?.to?'：'+esc(stateLabels[e.payload.to]||e.payload.to):''}${e.payload?.path?' · '+esc(e.payload.path):''}`;if(e.kind==='workspace.file_changed'&&e.payload?.diff){const diffButton=document.createElement('button');diffButton.className='quiet';diffButton.style.marginTop='6px';diffButton.textContent='查看 Diff';diffButton.onclick=()=>openDiff(e.payload.path||'工作区文件',e.payload.diff);row.append(diffButton)}box.prepend(row);if(e.agent_id===selected?.id&&e.kind.startsWith('node_task.'))refreshTasks();if(e.kind==='node.disconnected'||e.kind==='node.revoked')refreshTasks();if(e.kind.startsWith('workspace.checkpoint_'))refreshCheckpoints();const dr=document.querySelector('#drawerEventList');if(dr){const key=String(e.agent_id||'');if(dr.dataset.agent!==key){dr.dataset.agent=key;dr.innerHTML=''}if(events===1&&!dr.children.length)dr.innerHTML='';if(events===1&&dr.querySelector('.empty'))dr.innerHTML='';const clone=row.cloneNode(true);dr.prepend(clone);while(dr.children.length>30)dr.lastChild.remove()}}
+function addEvent(e){if(e.agent_id&&e.agent_id!==selected?.id)return;events++;document.querySelector('#eventCount').textContent=events;const box=document.querySelector('#eventList');if(events===1)box.innerHTML='';const labels={'model.error':'模型请求失败','model.request_failed':'模型请求失败','approval.requested':'等待你的授权','approval.resolved':'授权已处理','agent.approval_policy_changed':'授权策略已更改','agent.workspace_scope_changed':'工作区范围已更改','agent.tool_grant_removed':'已移除工具授权','memory.saved':'长期记忆已保存','memory.deleted':'长期记忆已删除','agent.conversation_cleared':'对话已清空','provider.configured':'模型已连接','provider.removed':'模型已移除','agent.message_received':'收到新消息','agent.response':'生成回复','plugin.installed':'插件已安装','plugin.removed':'插件已卸载','agent.plugin_toggled':'插件状态已更改','cloud.connected':'云服务器已连接','cloud.deployed':'云端 OPA 已部署','cloud.disconnected':'云服务器已断开','email.connected':'远程邮箱已连接','email.disconnected':'远程邮箱已断开','relay.connected':'官方服务器已连接','relay.disconnected':'官方服务器已断开','relay.command_received':'收到手机官方服务器指令','relay.reply_sent':'已回传指令结果','email.command_received':'收到手机邮件指令','email.reply_sent':'已发送邮件','agent.state_changed':'Agent 状态变化','tool.started':'开始调用工具','tool.finished':'工具执行结束','node_task.queued':'节点任务已排队','node_task.started':'节点开始执行任务','node_task.completed':'节点任务已完成','node_task.failed':'节点任务失败','node.disconnected':'执行节点已断开','node.revoked':'节点授权已撤销','workspace.checkpoint_created':'已创建工作区检查点','workspace.node_checkpoint_created':'已创建节点工作区快照','workspace.file_changed':'工作区文件已修改','workspace.checkpoint_restored':'工作区检查点已恢复','mcp.server_added':'MCP 服务已添加','mcp.server_removed':'MCP 服务已移除','mcp.server_unavailable':'MCP 服务暂不可用'};const row=document.createElement('div');row.className='event';row.innerHTML=`<time>${new Date(e.created_at).toLocaleTimeString()}</time>${esc(labels[e.kind]||e.kind)}${e.payload?.name?'：'+esc(e.payload.name):''}${e.payload?.to?'：'+esc(stateLabels[e.payload.to]||e.payload.to):''}${e.payload?.path?' · '+esc(e.payload.path):''}`;if(e.kind==='workspace.file_changed'&&e.payload?.diff){const diffButton=document.createElement('button');diffButton.className='quiet';diffButton.style.marginTop='6px';diffButton.textContent='查看 Diff';diffButton.onclick=()=>openDiff(e.payload.path||'工作区文件',e.payload.diff);row.append(diffButton)}box.prepend(row);if(e.agent_id===selected?.id&&e.kind.startsWith('node_task.'))refreshTasks();if(e.kind==='node.disconnected'||e.kind==='node.revoked')refreshTasks();if(e.kind.startsWith('workspace.checkpoint_'))refreshCheckpoints();const dr=document.querySelector('#drawerEventList');if(dr){const key=String(e.agent_id||'');if(dr.dataset.agent!==key){dr.dataset.agent=key;dr.innerHTML=''}if(events===1&&!dr.children.length)dr.innerHTML='';if(events===1&&dr.querySelector('.empty'))dr.innerHTML='';const clone=row.cloneNode(true);dr.prepend(clone);while(dr.children.length>30)dr.lastChild.remove()}}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 api('/health').then(()=>document.querySelector('#sandboxState').textContent='Docker 状态未知').catch(()=>document.querySelector('#sandboxState').textContent='未检测');document.querySelector('#prompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage()}});refresh().then(()=>{if(!selected&&agents.length)selectAgent(agents[0].id)});refreshProviders();refreshNodes();document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeSettings();closeProvider();closeDiff();closeScreenshot();closePlusMenu();toggleActivity(false)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){const m=document.querySelector('#cloudModal');if(m&&m.style.display==='grid')skipCloudOnboard()}});document.querySelector('#agentSearch').addEventListener('input',e=>{agentFilter=e.target.value.trim();renderAgents()});document.querySelector('#prompt').addEventListener('input',e=>{const t=e.target;t.style.height='auto';t.style.height=Math.min(t.scrollHeight,180)+'px'});document.querySelector('#providerSelect').addEventListener('change',e=>{const p=providers.find(x=>x.provider_id===e.target.value);if(p)document.querySelector('#modelValue').textContent=p.model});document.querySelector('#welcomeCharacter').innerHTML=MASCOT_SVG;refreshLocalDesktop();initCloudOnboarding();

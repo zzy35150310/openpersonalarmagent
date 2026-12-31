@@ -149,6 +149,40 @@ def email_config_path() -> Path:
     return ROOT / "state" / "email_relay.json"
 
 
+def official_relay_config_path() -> Path:
+    return ROOT / "state" / "official_relay.json"
+
+
+def load_official_relay_config() -> dict[str, Any]:
+    path = official_relay_config_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def save_official_relay_config(config: dict[str, Any]) -> None:
+    path = official_relay_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def delete_official_relay_config() -> None:
+    try:
+        official_relay_config_path().unlink()
+    except FileNotFoundError:
+        pass
+
+
 def github_config_path() -> Path:
     return ROOT / "state" / "github.json"
 
@@ -284,14 +318,17 @@ async def lifespan(_: FastAPI):
     initialize()
     load_providers()
     relay_task = asyncio.create_task(email_relay_loop())
+    official_relay_task = asyncio.create_task(official_relay_loop())
     try:
         yield
     finally:
-        relay_task.cancel()
-        try:
-            await relay_task
-        except (asyncio.CancelledError, Exception):
-            pass
+        for task in (relay_task, official_relay_task):
+            task.cancel()
+        for task in (relay_task, official_relay_task):
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
 
 
 app = FastAPI(title="OpenPersonalArmAgent", version="0.1.0", lifespan=lifespan)
@@ -425,11 +462,21 @@ class EmailConnect(BaseModel):
     enabled: bool = True
 
 
+class OfficialRelayConnect(BaseModel):
+    url: str = Field(default="https://opazzy.pythonanywhere.com", max_length=300)
+    token: str = Field(min_length=6, max_length=200)
+    agent_id: str | None = Field(default=None, max_length=100)
+    provider_id: str | None = Field(default=None, max_length=100)
+    poll_seconds: int = Field(default=8, ge=2, le=60)
+
+
 providers: dict[str, ProviderConfig] = {}
 subscribers: set[asyncio.Queue] = set()
 AGENT_CHAT_LOCKS: dict[str, asyncio.Lock] = {}
 EMAIL_RELAY_RUNTIME: dict[str, Any] = {"running": False, "last_checked_at": "", "last_error": "", "last_command": "", "processed_total": 0}
 EMAIL_POLL_LOCK = asyncio.Lock()
+OFFICIAL_RELAY_RUNTIME: dict[str, Any] = {"running": False, "desktop_online": False, "last_checked_at": "", "last_error": "", "last_command": "", "processed_total": 0}
+OFFICIAL_RELAY_LOCK = asyncio.Lock()
 MAX_TOOL_ROUNDS = 10
 MAX_TOOL_RESULT_CHARS = 24000
 
@@ -1243,6 +1290,203 @@ async def email_relay_loop() -> None:
                 EMAIL_RELAY_RUNTIME["last_error"] = str(exc)[:400]
         interval = int((config or {}).get("poll_seconds") or 15)
         await asyncio.sleep(max(8, min(interval, 300)))
+
+
+def official_relay_public_status() -> dict[str, Any]:
+    config = load_official_relay_config()
+    return {
+        "configured": bool(config),
+        "connected": bool(config and config.get("connected", True)),
+        "url": str(config.get("url") or ""),
+        "token": str(config.get("token") or ""),
+        "agent_id": str(config.get("agent_id") or ""),
+        "provider_id": str(config.get("provider_id") or ""),
+        "poll_seconds": int(config.get("poll_seconds") or 8),
+        "enabled": config.get("enabled", True) if config else False,
+        **OFFICIAL_RELAY_RUNTIME,
+    }
+
+
+def normalize_relay_url(raw: str) -> str:
+    url = str(raw or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    return url
+
+
+@app.get("/api/relay/status")
+def official_relay_status() -> dict[str, Any]:
+    return official_relay_public_status()
+
+
+@app.post("/api/relay/connect")
+async def official_relay_connect(body: OfficialRelayConnect) -> dict[str, Any]:
+    url = normalize_relay_url(body.url)
+    token = body.token.strip()
+    if not url:
+        raise HTTPException(400, "请填写官方服务器地址")
+    headers = {"X-OPA-Token": token}
+    try:
+        async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+            response = await client.get(url + "/api/status", headers=headers)
+    except httpx.HTTPError as exc:
+        raise HTTPException(400, f"连不上官方服务器：{type(exc).__name__}: {str(exc)[:160]}") from exc
+    if response.status_code == 401:
+        raise HTTPException(400, "访问令牌不正确，请从电脑端 OPA 设置 → 官方服务器 重新复制")
+    if response.status_code >= 400:
+        raise HTTPException(400, f"官方服务器返回错误 {response.status_code}：{response.text[:160]}")
+    config = {
+        "url": url,
+        "token": token,
+        "agent_id": (body.agent_id or "").strip(),
+        "provider_id": (body.provider_id or "").strip(),
+        "poll_seconds": body.poll_seconds,
+        "enabled": True,
+        "connected": True,
+        "checked_at": now(),
+    }
+    save_official_relay_config(config)
+    OFFICIAL_RELAY_RUNTIME.update({"last_error": "", "last_checked_at": now()})
+    await emit(None, "relay.connected", {"url": url})
+    return official_relay_public_status()
+
+
+@app.delete("/api/relay")
+async def official_relay_disconnect() -> dict[str, str]:
+    delete_official_relay_config()
+    OFFICIAL_RELAY_RUNTIME.update({"last_error": "", "last_checked_at": "", "last_command": "", "desktop_online": False})
+    await emit(None, "relay.disconnected", {})
+    return {"status": "disconnected"}
+
+
+@app.post("/api/relay/check")
+async def official_relay_check_now() -> dict[str, Any]:
+    return await poll_official_relay_once(manual=True)
+
+
+async def execute_remote_instruction(instruction: str, agent_id: str = "", provider_id: str = "") -> tuple[bool, str]:
+    """执行一条来自手机官方服务器的指令，返回 (是否成功, 回复文本)。"""
+    text = (instruction or "").strip()
+    if not text:
+        return False, "指令不能为空"
+    try:
+        if not agent_id:
+            with connect() as db:
+                row = db.execute("SELECT id FROM agents ORDER BY created_at DESC LIMIT 1").fetchone()
+            agent_id = row["id"] if row else ""
+        if provider_id not in providers:
+            provider_id = next(iter(providers), "")
+        if not agent_id:
+            return False, "OPA 里还没有创建 Agent，请先在电脑上的 OPA 新建一个个人智能体"
+        if not provider_id:
+            return False, "OPA 里还没有配置模型服务，请先在 设置 → 模型服务 里连接模型"
+        agent = agent_row(agent_id)
+        lock = AGENT_CHAT_LOCKS.setdefault(agent_id, asyncio.Lock())
+        if lock.locked():
+            return True, "OPA 正在处理上一条消息，请稍等一会儿再发指令。"
+        await lock.acquire()
+        try:
+            row = agent_row(agent_id)
+            response = await _run_chat(
+                agent_id,
+                ChatRequest(message=text[:16000], provider_id=provider_id),
+                providers[provider_id],
+                row["state"],
+            )
+            reply = str(response.get("content") or "").strip() or "（OPA 没有返回文字内容）"
+            return True, reply
+        finally:
+            lock.release()
+    except HTTPException as exc:
+        return False, f"任务没有完成：{exc.detail}"
+    except Exception as exc:
+        return False, f"任务执行失败：{type(exc).__name__}: {str(exc)[:240]}"
+
+
+async def poll_official_relay_once(manual: bool = False) -> dict[str, Any]:
+    """轮询一次官方服务器：心跳 + 取下一条指令 + 执行 + 回传结果。"""
+    if OFFICIAL_RELAY_LOCK.locked():
+        if manual:
+            raise HTTPException(409, "正在轮询官方服务器，请稍等几秒")
+        return {"processed": False, "message": "正在轮询"}
+    config = load_official_relay_config()
+    if not config or not config.get("url") or not config.get("token"):
+        if manual:
+            raise HTTPException(400, "还没有连接官方服务器")
+        return {"processed": False}
+    if not config.get("enabled", True) and not manual:
+        return {"processed": False}
+    async with OFFICIAL_RELAY_LOCK:
+        OFFICIAL_RELAY_RUNTIME["running"] = True
+        url = normalize_relay_url(str(config.get("url") or ""))
+        headers = {"X-OPA-Token": str(config.get("token") or "")}
+        try:
+            async with httpx.AsyncClient(timeout=25, follow_redirects=True) as client:
+                poll = await client.post(url + "/api/agent/poll", headers=headers)
+                if poll.status_code == 401:
+                    raise HTTPException(400, "官方服务器访问令牌已失效，请重新连接")
+                poll.raise_for_status()
+                data = poll.json() or {}
+                OFFICIAL_RELAY_RUNTIME["desktop_online"] = bool(data.get("desktop_online"))
+                OFFICIAL_RELAY_RUNTIME["last_checked_at"] = now()
+                OFFICIAL_RELAY_RUNTIME["last_error"] = ""
+                command = data.get("command")
+                if not command:
+                    return {"processed": False, "desktop_online": True}
+                text = str(command.get("text") or "").strip()
+                command_id = command.get("id")
+                await emit(None, "relay.command_received", {"id": command_id, "text": text[:200]})
+                ok, reply = await execute_remote_instruction(text, str(config.get("agent_id") or ""), str(config.get("provider_id") or ""))
+                result = await client.post(
+                    url + "/api/agent/result",
+                    headers=headers,
+                    json={"id": command_id, "status": "done" if ok else "error", "reply": reply[:20000]},
+                )
+                result.raise_for_status()
+                OFFICIAL_RELAY_RUNTIME["last_command"] = text[:120]
+                OFFICIAL_RELAY_RUNTIME["processed_total"] = int(OFFICIAL_RELAY_RUNTIME.get("processed_total") or 0) + 1
+                await emit(None, "relay.reply_sent", {"id": command_id, "ok": ok})
+                return {"processed": True, "id": command_id, "ok": ok, "reply_preview": reply[:400]}
+        except HTTPException as exc:
+            OFFICIAL_RELAY_RUNTIME["last_error"] = str(exc.detail)[:400]
+            if manual:
+                raise
+            return {"processed": False, "error": str(exc.detail)[:400]}
+        except httpx.HTTPError as exc:
+            message = f"连接官方服务器失败：{type(exc).__name__}: {str(exc)[:160]}"
+            OFFICIAL_RELAY_RUNTIME["last_error"] = message[:400]
+            OFFICIAL_RELAY_RUNTIME["desktop_online"] = False
+            if manual:
+                raise HTTPException(502, message) from exc
+            return {"processed": False, "error": message[:400]}
+        except Exception as exc:
+            message = f"{type(exc).__name__}: {str(exc)[:200]}"
+            OFFICIAL_RELAY_RUNTIME["last_error"] = message[:400]
+            if manual:
+                raise HTTPException(500, message) from exc
+            return {"processed": False, "error": message[:400]}
+        finally:
+            OFFICIAL_RELAY_RUNTIME["running"] = False
+
+
+async def official_relay_loop() -> None:
+    await asyncio.sleep(2)
+    while True:
+        config = load_official_relay_config()
+        if config and config.get("url") and config.get("token") and config.get("enabled", True):
+            try:
+                if not OFFICIAL_RELAY_LOCK.locked():
+                    await poll_official_relay_once()
+            except asyncio.CancelledError:
+                raise
+            except HTTPException:
+                pass
+            except Exception as exc:
+                OFFICIAL_RELAY_RUNTIME["last_error"] = str(exc)[:400]
+        interval = int((config or {}).get("poll_seconds") or 8)
+        await asyncio.sleep(max(2, min(interval, 60)))
 
 
 @app.get("/", include_in_schema=False)

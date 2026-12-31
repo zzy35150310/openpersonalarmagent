@@ -70,7 +70,7 @@ def wait_and_open(port: int) -> None:
                     break
         except Exception:
             time.sleep(0.25)
-    open_app_window(f"http://127.0.0.1:{port}/?ui=opa-2027.01.01-d")
+    open_app_window(f"http://127.0.0.1:{port}/?ui=opa-2027.01.01-e")
 
 
 def main() -> None:

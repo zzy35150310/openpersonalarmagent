@@ -16,3 +16,6 @@ packaging/android/local.properties
 packaging/android/app/opa-release.jks
 *.jks
 *.keystore
+
+cloud_server/config.json
+cloud_server/data/
