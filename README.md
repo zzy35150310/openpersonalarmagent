@@ -11,6 +11,7 @@ OPA 是面向个人使用的开源智能体运行与管理环境。本仓库从�
 - **内置插件**：GitHub、Computer Use（本机桌面操作）、Pi 提示词优化，默认启用，可停用不可卸载。
 - **AGENTS.md**：设置 → AGENTS.md 可直接编辑全局指令；每个 Agent 工作区中的 AGENTS.md 只对该 Agent 生效。
 - **外观配色**：设置 → 外观与配色，支持跟随系统、白底黑字、黑底白字、紫黑、蓝黑、绿黑、暖纸和自定义颜色。
+- **官方服务器手机远程操控**：纯标准库 WSGI 中转后端已开源在 `cloud_server/`；电脑端 OPA 在 设置 → 官方服务器 自动轮询，手机浏览器打开服务器网页输入访问令牌即可发指令（Android APK 也已改为直连官方服务器）。
 - **多端安装包**：GitHub Releases 提供 macOS DMG、Windows ZIP（含 .exe 启动器）与 Android APK。
 
 ## 当前状态
