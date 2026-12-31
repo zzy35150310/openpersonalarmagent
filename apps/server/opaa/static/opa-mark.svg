@@ -1,7 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
-  <!-- OPA 标志：开放的 O、助手双眼、独立连接节点。纯代码矢量绘制。 -->
-  <path d="M98.6 94.6A48 48 0 1 1 96.5 27.8" stroke="#23262D" stroke-width="17" stroke-linecap="round"/>
-  <circle cx="48" cy="62" r="5" fill="#6467F2"/>
-  <circle cx="76" cy="62" r="5" fill="#6467F2"/>
-  <circle cx="105" cy="22" r="10" fill="#6467F2"/>
+  <!-- OPA：不闭合的圆环与切口节点。所有形状均为代码绘制。 -->
+  <g transform="translate(2 3)">
+    <path d="M103 92A50 50 0 1 1 103 34" stroke="#24262C" stroke-width="16" stroke-linecap="round"/>
+    <circle cx="108" cy="63" r="9" fill="#686BF2"/>
+    <g fill="#686BF2">
+      <circle cx="46" cy="62" r="4.5"/>
+      <circle cx="76" cy="62" r="4.5"/>
+    </g>
+    <path d="M57 76Q61 79 65 76" stroke="#24262C" stroke-width="2.5" stroke-linecap="round"/>
+  </g>
 </svg>

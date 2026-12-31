@@ -45,24 +45,24 @@ def rounded_mask(size: int, inset: int, radius: int) -> Image.Image:
 
 
 def draw_opa_mark(canvas: Image.Image, scale: float = 1.0, offset: tuple[int, int] = (0, 0)) -> None:
-    """与 static/opa-mark.svg 同构：开放圆环、两点表情、独立连接节点。"""
-    cx, cy = 512 + offset[0], 480 + offset[1]
-    radius = 270 * scale
-    stroke = max(1, round(108 * scale))
+    """与 static/opa-mark.svg 同构：右侧断开圆环，节点嵌入切口。"""
+    cx, cy = 500 + offset[0], 510 + offset[1]
+    radius = 290 * scale
+    stroke = max(1, round(93 * scale))
     bounds = (cx - radius, cy - radius, cx + radius, cy + radius)
     draw = ImageDraw.Draw(canvas)
-    # 原生圆弧避免多段线连接产生裂缝，保持标志轮廓完全平滑。
-    draw.arc(bounds, start=20, end=310, fill=INK, width=stroke)
+    draw.arc(bounds, start=28, end=332, fill=INK, width=stroke)
     cap = stroke / 2
-    for angle_deg in (20, 310):
+    for angle_deg in (28, 332):
         angle = math.radians(angle_deg)
         x, y = cx + math.cos(angle) * radius, cy + math.sin(angle) * radius
         draw.ellipse((x - cap, y - cap, x + cap, y + cap), fill=INK)
-    eye_radius = 31 * scale
-    for x in (448 + offset[0], 576 + offset[0]):
-        y = 480 + offset[1]
+    eye_radius = 27 * scale
+    for x in (414 + offset[0], 594 + offset[0]):
+        y = 510 + offset[1]
         draw.ellipse((x - eye_radius, y - eye_radius, x + eye_radius, y + eye_radius), fill=ACCENT)
-    nx, ny, nr = 842 + offset[0], 186 + offset[1], 61 * scale
+    draw.arc((463 + offset[0], 548 + offset[1], 541 + offset[0], 594 + offset[1]), start=18, end=162, fill=INK, width=15)
+    nx, ny, nr = 864 + offset[0], 510 + offset[1], 54 * scale
     draw.ellipse((nx - nr, ny - nr, nx + nr, ny + nr), fill=ACCENT)
 
 
