@@ -163,7 +163,8 @@ def test_chat_does_not_send_screenshot_base64_to_nonvision_model(tmp_path, monke
         assert reply.status_code == 200
         assert screenshots == [True]
         tool_message = next(message for message in requests[1]["messages"] if message.get("role") == "tool")
-        assert "vision_not_supported" in tool_message["content"]
+        assert "read_screen" in tool_message["content"]
+        assert "next_action" in tool_message["content"]
         assert "image_base64" not in tool_message["content"]
         assert "screen-pixels" not in tool_message["content"]
 

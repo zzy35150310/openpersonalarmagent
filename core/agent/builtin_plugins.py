@@ -38,8 +38,9 @@ BUILTIN_PLUGINS: list[dict[str, Any]] = [
         "format": "builtin",
         "requires_binding": "",
         "instructions": (
-            "操作本机界面时调用 local_desktop：先 screenshot 看屏幕，再 click/type/press/hotkey/scroll/drag；"
-            "每次动作后重新截图核对；坐标使用屏幕像素；敏感操作先确认。"
+            "操作本机界面时调用 local_desktop：优先 read_screen 读取当前应用、按钮、文本框及逻辑坐标，再 click/click_text/type/press/hotkey/scroll；"
+            "有视觉能力才依赖 screenshot；Retina 截图不能直接把图片像素当点击坐标。每次动作后 read_screen 或 screenshot 核对；"
+            "输入中文直接用 type；打开应用用 open_app；需要等待界面刷新用 wait；找不到控件就重新读取，不要连续盲点；敏感操作先确认。"
         ),
     },
     {

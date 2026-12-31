@@ -210,8 +210,11 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
 #providerModal{z-index:30}
 .modal{background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:24px;padding:24px;box-shadow:var(--shadow-float);width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 40px);overflow:auto}
 .modal h3{margin:0 0 14px;font-size:16px;font-weight:600;letter-spacing:-.01em}
-.settings-modal{width:min(940px,calc(100vw - 36px));height:min(690px,calc(100vh - 44px));max-height:none;padding:0;display:grid;grid-template-columns:214px minmax(0,1fr);overflow:hidden;border-radius:26px}
-.settings-nav{background:var(--sidebar-bg);border-right:1px solid var(--line);padding:24px 12px 16px;display:flex;flex-direction:column;gap:4px}
+.settings-modal{width:min(980px,calc(100vw - 36px));height:min(710px,calc(100vh - 44px));max-height:none;padding:0;display:grid;grid-template-columns:204px minmax(0,1fr);overflow:hidden;border-radius:26px}
+.settings-nav{background:var(--sidebar-bg);border-right:1px solid var(--line);padding:20px 12px 14px;display:flex;flex-direction:column;gap:3px;overflow-y:auto}
+.settings-group{margin:13px 12px 3px;font-size:10px;letter-spacing:.12em;color:var(--faint);font-weight:700}
+.desktop-test{padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:var(--surface-soft);margin:10px 0 16px}
+.desktop-test pre{max-height:250px;overflow:auto;white-space:pre-wrap;word-break:break-word;font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text);background:var(--surface);padding:12px;border-radius:10px}
 .settings-title{font-size:19px;font-weight:600;padding:0 14px 16px;letter-spacing:-.02em}
 .settings-tab{border:none;background:transparent;color:var(--muted);text-align:left;padding:10px 14px;border-radius:11px;font-size:13.5px;font-weight:500;transition:all .14s;display:flex;align-items:center;gap:10px}
 .settings-tab:hover{background:var(--soft-pill);color:var(--text)}
@@ -449,7 +452,7 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
       <div class="conversation" id="conversation">
         <div class="conversation-inner">
           <div class="welcome" id="welcome">
-            <div class="orb-wrap"><span class="welcome-mark" id="welcomeCharacter" onclick="cycleMood()" title="点一下，换表情"></span></div>
+            <div class="orb-wrap"><span class="welcome-mark" id="welcomeCharacter" title="OPA 会随思考、执行、成功和失败切换状态"></span></div>
             <h2>今天想完成什么？</h2>
             <p><strong>OPA · 开源个人智能体</strong><br>把目标拆解并执行，提示词简洁、低 token、高能力；敏感操作先征得你的同意。</p>
             <div class="suggestions">
@@ -550,16 +553,19 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
 <div class="modal settings-modal">
   <div class="settings-nav">
     <div class="settings-title">设置</div>
+    <div class="settings-group">常用</div>
     <button class="settings-tab active" data-tab="models" onclick="switchSettingsTab('models')">模型服务</button>
     <button class="settings-tab" data-tab="appearance" onclick="switchSettingsTab('appearance')">外观与配色</button>
-    <button class="settings-tab" data-tab="nodes" onclick="switchSettingsTab('nodes')">执行节点</button>
-    <button class="settings-tab" data-tab="relay" onclick="switchSettingsTab('relay')">官方服务器</button>
-    <button class="settings-tab" data-tab="email" onclick="switchSettingsTab('email')">远程邮箱</button>
+    <button class="settings-tab" data-tab="nodes" onclick="switchSettingsTab('nodes')">电脑与文件</button>
+    <button class="settings-tab" data-tab="runtime" onclick="switchSettingsTab('runtime')">权限与执行记录</button>
+    <div class="settings-group">远程与连接</div>
+    <button class="settings-tab" data-tab="relay" onclick="switchSettingsTab('relay')">手机远程</button>
+    <button class="settings-tab" data-tab="plugins" onclick="switchSettingsTab('plugins')">GitHub 与插件</button>
+    <button class="settings-tab" data-tab="email" onclick="switchSettingsTab('email')">邮箱中继</button>
+    <div class="settings-group">高级</div>
+    <button class="settings-tab" data-tab="agentsmd" onclick="switchSettingsTab('agentsmd')">全局提示词</button>
     <button class="settings-tab" data-tab="skills" onclick="switchSettingsTab('skills')">Skills 与 MCP</button>
-    <button class="settings-tab" data-tab="plugins" onclick="switchSettingsTab('plugins')">插件</button>
-    <button class="settings-tab" data-tab="agentsmd" onclick="switchSettingsTab('agentsmd')">AGENTS.md</button>
     <button class="settings-tab" data-tab="memory" onclick="switchSettingsTab('memory')">记忆与检查点</button>
-    <button class="settings-tab" data-tab="runtime" onclick="switchSettingsTab('runtime')">运行与授权</button>
     <button class="settings-done" onclick="closeSettings()">完成</button>
   </div>
   <div class="settings-content">
@@ -585,19 +591,34 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
       <div class="setting-actions"><button class="quiet" onclick="resetAppearance()">恢复默认（白底黑字）</button></div>
     </section>
     <section class="settings-pane" data-pane="nodes">
-      <h3>执行节点</h3>
-      <p class="settings-desc">配对本地电脑或云电脑后，Agent 可以调度命令、工作区与桌面操作。配对码 5 分钟有效，连接器只访问这里明确映射的工作区。</p>
-      <div class="setting-row"><span>沙盒状态</span><b id="sandboxState">检查中</b></div>
-      <div class="setting-row"><span>本机桌面（内置，无需配对节点）</span><b id="localDesktopStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:65%">检查中…</b></div>
-      <h3 style="margin-top:20px;font-size:15px">云服务器（SSH）</h3>
-      <p class="settings-desc">直接从这台电脑用 SSH 连接云服务器（例如 Serv00 免费主机），不需要 Docker 或公网访问本机。连接后会自动把 OPA 云端守护进程（纯 Python 标准库）部署到服务器上：之后即使这台电脑关机，手机发的 OPA 邮件指令也会由云端处理和回信。</p>
-      <div class="setting-row"><span>云服务器状态</span><b id="cloudSettingsStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">检查中…</b></div>
-      <div class="setting-row"><span>云端 OPA 部署</span><b id="cloudDeployStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">未部署</b></div>
-      <div class="setting-actions"><button onclick="openCloudModal()">连接 / 修改云服务器</button><button onclick="syncCloudDeploy()">立即同步到云端</button><button class="quiet danger" onclick="disconnectCloud()">断开云服务器</button></div>
-      <h3 style="margin-top:20px;font-size:15px">已登记节点 <button class="quiet" onclick="refreshNodes()">刷新</button></h3>
-      <div id="nodeList" class="event-list"><div class="empty">暂无已登记节点</div></div>
-      <div class="setting-actions"><button onclick="makePairingCode()">生成节点配对码</button><button class="quiet" onclick="testLocalScreen()">测试屏幕截图</button></div>
-      <pre id="pairingResult" class="hidden pairing-result"></pre>
+      <h3>本机电脑</h3>
+      <p class="settings-desc">无需 Docker、无需配对节点：OPA 可以列出目录、分段读文件、精确修改文件，并在授权后执行本机命令。桌面操作支持读取控件文字和坐标，不再只靠截图盲点。</p>
+      <div class="desktop-test">
+        <div class="setting-row" style="padding:0 0 10px"><span>本机桌面状态</span><b id="localDesktopStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:65%">检查中…</b></div>
+        <div class="setting-actions" style="margin:0">
+          <button class="primary" onclick="testLocalRead()">读取当前屏幕（文字）</button>
+          <button onclick="testLocalScreen()">测试屏幕截图</button>
+          <button class="quiet" onclick="requestLocalPermissions()">打开系统权限设置</button>
+        </div>
+        <pre id="localScreenText" class="hidden"></pre>
+      </div>
+      <div class="cloud-tip"><b>推荐用法：</b>直接对 OPA 说“看看工作区里有什么”“把某文件里的旧内容改成新内容”“运行某条命令”。局部修改会保留检查点和 Diff；桌面操作会先读取再执行、执行后复核。</div>
+      <details style="margin-top:20px">
+        <summary style="cursor:pointer;font-weight:600">云服务器 SSH（展开配置）</summary>
+        <p class="settings-desc" style="margin-top:12px">直接从这台电脑用 SSH 连接云服务器，不需要 Docker 或公网访问本机。连接后会自动部署 OPA 云端守护进程。</p>
+        <div class="setting-row"><span>云服务器状态</span><b id="cloudSettingsStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">检查中…</b></div>
+        <div class="setting-row"><span>云端 OPA 部署</span><b id="cloudDeployStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">未部署</b></div>
+        <div class="setting-actions"><button onclick="openCloudModal()">连接 / 修改云服务器</button><button onclick="syncCloudDeploy()">立即同步到云端</button><button class="quiet danger" onclick="disconnectCloud()">断开云服务器</button></div>
+      </details>
+      <details style="margin-top:20px">
+        <summary style="cursor:pointer;font-weight:600">高级：配对其他执行节点</summary>
+        <p class="settings-desc" style="margin-top:12px">只有在需要另一台电脑作为长期执行节点时才使用。配对码 5 分钟有效，连接器只访问明确映射的工作区。</p>
+        <div class="setting-row"><span>命令执行</span><b id="sandboxState">Docker 优先，本机工作区兜底</b></div>
+        <h3 style="margin-top:14px;font-size:15px">已登记节点 <button class="quiet" onclick="refreshNodes()">刷新</button></h3>
+        <div id="nodeList" class="event-list"><div class="empty">暂无已登记节点</div></div>
+        <div class="setting-actions"><button onclick="makePairingCode()">生成节点配对码</button></div>
+        <pre id="pairingResult" class="hidden pairing-result"></pre>
+      </details>
     </section>
     <section class="settings-pane" data-pane="relay">
       <h3>官方服务器（手机远程操控）</h3>
@@ -934,13 +955,24 @@ function mdToHtml(src){
 }
 async function api(url,options={}){let r;try{r=await fetch(url,{headers:{'Content-Type':'application/json'},...options})}catch(e){throw Error('无法连接 OPA 本地服务，请确认软件仍在运行')}let d={};try{d=await r.json()}catch{}if(!r.ok){const detail=d.detail;let msg='';if(typeof detail==='string')msg=detail;else if(Array.isArray(detail))msg=detail.map(x=>x&&x.msg?x.msg:JSON.stringify(x)).join('；');else if(detail&&typeof detail==='object'){msg=detail.message||JSON.stringify(detail);if(Array.isArray(detail.missing_permissions)&&detail.missing_permissions.length)msg+='：'+detail.missing_permissions.join('、')}else msg=`请求失败（${r.status}）`;const err=new Error(msg||`请求失败（${r.status}）`);err.status=r.status;throw err}return d}
 function toast(s,ms=3000){const e=document.querySelector('#toast');e.textContent=s;e.style.display='block';clearTimeout(window.__toastTimer);window.__toastTimer=setTimeout(()=>e.style.display='none',ms)}
-function toast(s){const e=document.querySelector('#toast');e.textContent=s;e.style.display='block';setTimeout(()=>e.style.display='none',2600)}
 function fillPrompt(s){document.querySelector('#prompt').value=s;document.querySelector('#prompt').focus()}
 const approvalLabels={deny:'全部指令不允许',manual:'需要手动授权',auto:'自动检查是否授权',full:'完全授权'};const scopeLabels={all:'全部电脑',local_cloud:'云电脑 + 本地电脑',local:'仅本地电脑',cloud:'仅云电脑'};function updateAgentSub(){if(!selected)return;document.querySelector('#mainSub').textContent=`个人智能体 · ${(approvalLabels[selected.approval_policy]||'需要手动授权')}`}
 const stateLabels={Ready:'待命',Running:'运行中',Paused:'已暂停',Completed:'已结束',Cancelled:'已取消'};
-function openSettings(tab){document.querySelector('#settingsModal').style.display='grid';if(tab)switchSettingsTab(tab);refreshProviderList();refreshNodes();refreshSkills();refreshMcpServers();refreshCheckpoints();refreshMemories();refreshGrants();refreshTasks();refreshPlugins();refreshGithubStatus();refreshAgentsMd();refreshPermissions();refreshLocalDesktop();refreshCloudStatus();refreshOfficialRelayStatus(true);refreshEmailStatus(true)}
+function openSettings(tab='models'){document.querySelector('#settingsModal').style.display='grid';refreshProviders();switchSettingsTab(tab)}
 function closeSettings(){document.querySelector('#settingsModal').style.display='none'}
-function switchSettingsTab(name){document.querySelectorAll('.settings-tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));document.querySelectorAll('.settings-pane').forEach(p=>p.classList.toggle('active',p.dataset.pane===name));if(name==='plugins')refreshGithubStatus();if(name==='agentsmd')refreshAgentsMd();if(name==='appearance')renderThemeOptions();if(name==='relay')refreshOfficialRelayStatus(true)}
+function switchSettingsTab(name){
+  document.querySelectorAll('.settings-tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));document.querySelectorAll('.settings-pane').forEach(p=>p.classList.toggle('active',p.dataset.pane===name));
+  if(name==='models')refreshProviderList();
+  if(name==='nodes'){refreshNodes();refreshCloudStatus();refreshLocalDesktop()}
+  if(name==='relay')refreshOfficialRelayStatus(true);
+  if(name==='email')refreshEmailStatus(true);
+  if(name==='skills'){refreshSkills();refreshMcpServers()}
+  if(name==='plugins'){refreshGithubStatus();refreshPlugins()}
+  if(name==='agentsmd')refreshAgentsMd();
+  if(name==='appearance')renderThemeOptions();
+  if(name==='memory'){refreshMemories();refreshCheckpoints()}
+  if(name==='runtime'){refreshGrants();refreshTasks();refreshPermissions()}
+}
 async function refreshProviderList(){const box=document.querySelector('#providerList');if(!box)return;try{const items=await api('/api/providers');box.innerHTML=items.length?items.map(p=>`<div class="setting-item"><div><b>${esc(p.provider_name)}</b><div class="muted" style="margin-top:3px">${esc(p.model)} · ${esc(p.api_format)} · ${(p.capabilities||[]).map(esc).join(' / ')}</div></div><button class="quiet danger" onclick="deleteProvider('${p.provider_id}')">删除</button></div>`).join(''):'<div class="empty">还没有配置模型</div>'}catch(e){box.innerHTML=`<div class="empty">${esc(e.message)}</div>`}}
 async function deleteProvider(id){if(!confirm('删除这个模型服务配置？'))return;try{await api(`/api/providers/${id}`,{method:'DELETE'});await refreshProviders();toast('模型服务已删除')}catch(e){toast(e.message)}}
 async function saveApprovalPolicy(){if(!selected)return toast('请先选择 Agent');const value=document.querySelector('#approvalPolicy').value;try{await api(`/api/agents/${selected.id}/approval-policy`,{method:'PUT',body:JSON.stringify({approval_policy:value})});selected.approval_policy=value;updateAgentSub();toast('授权策略：'+approvalLabels[value])}catch(e){document.querySelector('#approvalPolicy').value=selected.approval_policy||'manual';toast(e.message)}}
@@ -958,10 +990,18 @@ async function clearConversation(){if(!selected)return;if(!confirm('清空此 Ag
 async function refreshMemories(){const box=document.querySelector('#memoryList');if(!selected){box.innerHTML='<div class="empty">选择 Agent 后查看记忆</div>';return}try{const items=await api(`/api/agents/${selected.id}/memories`);box.innerHTML=items.length?items.map(m=>`<div class="event"><time>${esc(new Date(m.created_at).toLocaleString())}</time>${esc(m.content)}<button class="quiet danger" style="float:right" onclick="removeMemory('${m.id}')">删除</button></div>`).join(''):'<div class="empty">还没有长期记忆</div>'}catch(e){box.innerHTML=`<div class="empty">${esc(e.message)}</div>`}}
 async function addMemory(){if(!selected)return toast('请先选择 Agent');const input=document.querySelector('#memoryInput'),content=input.value.trim();if(!content)return toast('请输入记忆内容');try{await api(`/api/agents/${selected.id}/memories`,{method:'POST',body:JSON.stringify({content})});input.value='';await refreshMemories();toast('记忆已保存')}catch(e){toast(e.message)}}
 async function removeMemory(id){if(!selected)return;try{await api(`/api/agents/${selected.id}/memories/${id}`,{method:'DELETE'});await refreshMemories()}catch(e){toast(e.message)}}
-function renderSelected(){if(!selected)return;document.querySelector('#mainTitle').textContent=selected.name;updateAgentSub();const tag=document.querySelector('#stateTag');tag.textContent=stateLabels[selected.state]||selected.state;tag.className='state-pill '+(selected.state||'').toLowerCase();document.querySelector('#nodeValue').textContent=scopeLabels[selected.workspace_scope]||selected.node_preference;document.querySelector('#approvalPolicy').value=selected.approval_policy||'manual';document.querySelector('#workspaceScope').value=selected.workspace_scope||'local_cloud';document.querySelector('#drawerAgentName').textContent=selected.name;refreshGrants();refreshSkills();refreshMcpServers();refreshCheckpoints();refreshMemories()}
+function renderSelected(){if(!selected)return;document.querySelector('#mainTitle').textContent=selected.name;updateAgentSub();const tag=document.querySelector('#stateTag');tag.textContent=characterState==='idle'?(stateLabels[selected.state]||selected.state):({thinking:'思考中',working:'正在执行',success:'已完成',error:'出错了'}[characterState]||'就绪');tag.className='state-pill '+(selected.state||'').toLowerCase();document.querySelector('#nodeValue').textContent=scopeLabels[selected.workspace_scope]||selected.node_preference;document.querySelector('#approvalPolicy').value=selected.approval_policy||'manual';document.querySelector('#workspaceScope').value=selected.workspace_scope||'local_cloud';document.querySelector('#drawerAgentName').textContent=selected.name;refreshGrants();refreshSkills();refreshMcpServers();refreshCheckpoints();refreshMemories()}
 async function addProvider(){try{const p=await api('/api/providers',{method:'POST',body:JSON.stringify({preset_id:document.querySelector('#providerPreset').value||'custom',api_format:providerPresets.find(x=>x.id===document.querySelector('#providerPreset').value)?.api_format||'chat_completions',endpoint:document.querySelector('#endpoint').value,api_key:document.querySelector('#apiKey').value,model:document.querySelector('#model').value,capabilities:['chat',...(document.querySelector('#streamOut').checked?['stream']:[]),...(document.querySelector('#toolCalls').checked?['tool_calls']:[]),...(document.querySelector('#vision').checked?['vision']:[])]})});document.querySelector('#apiKey').value='';closeProvider();await refreshProviders();document.querySelector('#providerSelect').value=p.provider_id;document.querySelector('#modelValue').textContent=p.model;toast('模型已连接')}catch(e){toast(e.message)}}
 let activeReply=null;
-const MOOD_STATES=['thinking','working','happy','wink','angry','cool','sleepy'],MOOD_CYCLE=['happy','wink','cool','angry','sleepy'],MOOD_LABEL={happy:'开心',wink:'眨眼',cool:'酷',angry:'生气',sleepy:'犯困'};let moodIndex=-1,moodTimer=null;function setCharacterState(state){document.querySelectorAll('.opa-character').forEach(el=>{el.classList.remove(...MOOD_STATES);if(state&&state!=='idle')el.classList.add(state)});}function cycleMood(){if(activeReply){toast('等我把这件事做完');return}moodIndex=(moodIndex+1)%MOOD_CYCLE.length;const m=MOOD_CYCLE[moodIndex];setCharacterState(m);toast('OPA 表情：'+MOOD_LABEL[m]);clearTimeout(moodTimer);moodTimer=setTimeout(()=>{moodIndex=-1;setCharacterState('idle')},1800)}
+const MOOD_STATES=['thinking','working','happy','angry'];let characterState='idle',characterTimer=null;
+function setCharacterState(state){
+  characterState=state;clearTimeout(characterTimer);
+  const visual=({success:'happy',error:'angry'}[state]||state);
+  document.querySelectorAll('.opa-character').forEach(el=>{el.classList.remove(...MOOD_STATES);if(visual&&visual!=='idle')el.classList.add(visual)});
+  const tag=document.querySelector('#stateTag'),labels={idle:'就绪',thinking:'思考中',working:'正在执行',success:'已完成',error:'出错了'};
+  if(tag)tag.textContent=labels[state]||'就绪';
+}
+function settleCharacter(state){setCharacterState(state);if(state==='success')characterTimer=setTimeout(()=>{if(!activeReply&&characterState==='success')setCharacterState('idle')},2200)}
 async function sendMessage(){
   const input=document.querySelector('#prompt'),message=input.value.trim(),provider_id=document.querySelector('#providerSelect').value;
   if(!selected)return toast('请先创建或选择 Agent');
@@ -986,14 +1026,13 @@ async function sendMessage(){
       text.innerHTML=mdToHtml(r.content||'');
       box.removeAttribute('id');
       activeReply=null;
-      setCharacterState('happy');
-      setTimeout(()=>{if(!activeReply)setCharacterState('idle')},1500);
+      settleCharacter('success');
     }
   }catch(e){
     if(activeReply&&activeReply.box===box){
       box.removeAttribute('id');box.classList.add('error');
       box.innerHTML=`<div class="msg-avatar">${MASCOT_SVG}</div><div class="reply-body"><div class="reply-text md">${mdToHtml(e.message||'请求失败')}</div><div class="tool-log"></div></div>`;
-      activeReply=null;setCharacterState('angry');setTimeout(()=>{if(!activeReply)setCharacterState('idle')},1800);
+      activeReply=null;settleCharacter('error');
     }
     toast(e.message||'请求失败',5200);
   }finally{
@@ -1007,13 +1046,21 @@ function closeDiff(){document.querySelector('#diffModal').style.display='none'}
 let screenshotUrl=null;
 function closeScreenshot(){document.querySelector('#screenshotModal').style.display='none';document.querySelector('#screenshotPreview').removeAttribute('src');if(screenshotUrl){URL.revokeObjectURL(screenshotUrl);screenshotUrl=null}}
 async function showNodeTaskScreenshot(taskId){if(!selected)return;try{const response=await fetch(`/api/agents/${selected.id}/node-tasks/${taskId}/screenshot`);if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw Error(typeof detail.detail==='string'?detail.detail:`请求失败（${response.status}）`)}const image=await response.blob();if(image.type!=='image/png')return toast('截图数据格式无效');if(screenshotUrl)URL.revokeObjectURL(screenshotUrl);screenshotUrl=URL.createObjectURL(image);document.querySelector('#screenshotPreview').src=screenshotUrl;document.querySelector('#screenshotModal').style.display='grid'}catch(e){toast(e.message)}}
-async function testLocalScreen(){if(!selected)return toast('请先选择 Agent');if(!selected.permissions?.['desktop.view'])return toast('请先在 设置 → 运行与授权 → 基础权限 里勾选「查看本机屏幕」并保存');try{toast('正在截屏…');const result=await api(`/api/agents/${selected.id}/desktop/screenshot`,{method:'POST'});await refreshTasks();if(!result.task_id)return toast('截图完成，但没有保存任务记录');await showNodeTaskScreenshot(result.task_id)}catch(e){toast(e.message,5000)}}
+async function ensureLocalCapabilities(caps){
+  if(!selected)return false;
+  const missing=caps.filter(k=>!selected.permissions?.[k]);if(!missing.length)return true;
+  if(selected.approval_policy!=='full'){toast('请先到「权限与执行记录」勾选所需基础权限并保存；或把授权策略改为「完全授权」',4800);return false}
+  const payload={...(selected.permissions||{})};missing.forEach(k=>payload[k]=true);
+  try{await api(`/api/agents/${selected.id}/permissions`,{method:'PUT',body:JSON.stringify(payload)});selected.permissions=payload;refreshPermissions();toast('完全授权模式已补齐本机操作权限');return true}catch(e){toast(e.message,5000);return false}
+}
+async function testLocalScreen(){if(!selected)return toast('请先选择 Agent');if(!await ensureLocalCapabilities(['desktop.view']))return;try{toast('正在截屏…');const result=await api(`/api/agents/${selected.id}/desktop/screenshot`,{method:'POST'});await refreshTasks();if(!result.task_id)return toast('截图完成，但没有保存任务记录');await showNodeTaskScreenshot(result.task_id)}catch(e){toast(e.message,6000)}}
+async function testLocalRead(){if(!selected)return toast('请先选择 Agent');if(!await ensureLocalCapabilities(['desktop.view','desktop.control']))return;const box=document.querySelector('#localScreenText');box.classList.remove('hidden');box.textContent='正在读取当前应用和控件…';try{const result=await api(`/api/agents/${selected.id}/desktop/read-screen`,{method:'POST'});const app=result.frontmost_app||{};const rows=(result.elements||[]).slice(0,80).map(e=>`${e.role}${e.title?'｜'+e.title:''}${e.value?'｜值：'+e.value:''}${Number.isFinite(e.x)?`｜点击 (${e.x}, ${e.y})`:''}`);box.textContent=`当前应用：${app.name||'未知'}\n屏幕：${result.screen_width} × ${result.screen_height}（逻辑坐标）\n读取到 ${result.element_count||0} 个控件\n\n${rows.join('\n')}`;await refreshTasks();toast('读屏成功：非视觉模型也可以根据这些控件操作电脑',4200)}catch(e){box.textContent='读取失败：'+e.message;toast(e.message,6000)}}
+async function requestLocalPermissions(){try{const result=await api('/api/local-desktop/permissions/request',{method:'POST'});toast(result.message||'已打开系统权限设置',6000);setTimeout(refreshLocalDesktop,1500)}catch(e){toast(e.message,5000)}}
 async function makeCheckpoint(){if(!selected)return toast('请先选择 Agent');try{await api(`/api/agents/${selected.id}/checkpoints`,{method:'POST'});await refreshCheckpoints();toast('工作区检查点已创建')}catch(e){toast(e.message)}}
 async function refreshCheckpoints(){const box=document.querySelector('#checkpointList');if(!selected){box.innerHTML='<div class="empty">选择 Agent 后查看检查点</div>';return}try{const items=await api(`/api/agents/${selected.id}/checkpoints`);box.innerHTML=items.length?items.map(cp=>`<div class="event"><time>${esc(new Date(cp.created_at).toLocaleString())} · ${cp.file_count} 个文件</time><span>${esc(cp.id.slice(0,8))}</span><button class="quiet" style="float:right" ${selected.permissions?.['workspace.write']?'':'disabled'} onclick="restoreCheckpoint('${cp.id}')">恢复</button></div>`).join(''):'<div class="empty">还没有检查点</div>'}catch(e){box.innerHTML=`<div class="empty">${esc(e.message)}</div>`}}
 async function restoreCheckpoint(id){if(!selected)return;if(!selected.permissions?.['workspace.write'])return toast('恢复检查点需要「修改文件」权限');if(!confirm('恢复会替换当前工作区文件；系统会先保存当前状态，之后仍可再次回滚。继续吗？'))return;try{const result=await api(`/api/agents/${selected.id}/checkpoints/${id}/restore`,{method:'POST'});await refreshCheckpoints();toast(`已恢复检查点；当前状态备份为 ${result.safety_checkpoint_id.slice(0,8)}`)}catch(e){toast(e.message)}}
 async function makePairingCode(){try{const p=await api('/api/nodes/pairing-codes',{method:'POST'});const box=document.querySelector('#pairingResult');box.textContent=`一次性配对码：\n${p.pairing_code}\n\n有效至：${new Date(p.expires_at).toLocaleTimeString()}\n\n桌面依赖（可选）：python -m pip install -e '.[desktop]'\n环境检查：python -m runtime.nodes.connector doctor --node-type local\n连接器：python -m runtime.nodes.connector pair --server ${location.origin} --code '${p.pairing_code}' --workspace '<工作区ID>=/绝对目录'\n配对后运行：python -m runtime.nodes.connector run`;box.classList.remove('hidden')}catch(e){toast(e.message)}}async function refreshProviders(){try{providers=await api('/api/providers');const select=document.querySelector('#providerSelect');const prev=select.value;select.innerHTML=providers.length?'':'<option value="">选择模型</option>';for(const p of providers){const o=document.createElement('option');o.value=p.provider_id;o.textContent=p.model;o.title=`${p.provider_name} · ${p.model}`;select.append(o)}const keep=providers.find(p=>p.provider_id===prev)||providers[0];if(keep){select.value=keep.provider_id;document.querySelector('#modelValue').textContent=keep.model}else{select.value=''}refreshProviderList()}catch(e){}}async function revokeNode(id){if(!confirm('撤销此节点授权？该节点将不能继续领取任务。'))return;try{await api(`/api/nodes/${id}/revoke`,{method:'POST'});await refreshNodes();toast('节点授权已撤销')}catch(e){toast(e.message)}}async function refreshNodes(){try{const ns=await api('/api/nodes');document.querySelector('#nodeCount').textContent=ns.length;document.querySelector('#nodeList').innerHTML=ns.length?ns.map(n=>{const desktop=n.desktop_status||(n.capabilities?.includes('desktop.control')&&n.capabilities?.includes('desktop.view')?'本地桌面操作可用':'尚未报告桌面能力');return `<div class="event"><div class="kv"><span>${esc(n.node_type)} · ${esc(n.operating_system)} / ${esc(n.architecture)}</span><button class="quiet danger" onclick="revokeNode('${n.node_id}')">撤销</button></div><div class="muted" style="font-size:10px;margin-top:4px">${esc(desktop)} · ${(n.capabilities||[]).length} 项节点能力</div></div>`}).join(''):'暂无已登记节点'}catch(e){}}
 async function refreshSkills(){const box=document.querySelector('#skillList');if(!selected){box.textContent='选择 Agent 后读取可用 Skills';return}try{const result=await api(`/api/agents/${selected.id}/skills`);box.innerHTML=result.skills.length?result.skills.map(s=>{const missing=s.missing_permissions||[];return `<label style="display:block;padding:8px 0;border-bottom:1px solid var(--line)"><span style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" data-skill="${esc(s.id)}" ${s.enabled?'checked':''} ${missing.length?'disabled':''} onchange="setSkill('${esc(s.id)}',this.checked)"><span><b style="color:var(--text)">${esc(s.name)}</b> <span class="tag">${esc(s.source||'')}</span><br>${esc(s.description)}${missing.length?`<br><span class="muted">需授权：${esc(missing.join('、'))}（到 运行与授权 → 基础权限 勾选并保存）</span>`:''}</span></span></label>`}).join(''):'<div class="empty">暂无可用 Skill</div>';if(result.errors.length)box.insertAdjacentHTML('beforeend',`<div class="muted" style="margin-top:8px">有 ${result.errors.length} 个 Skill 文件未通过校验</div>`)}catch(e){box.innerHTML=`<div class="empty">${esc(e.message)}</div>`}}
-async function setSkill(id,enabled){if(!selected)return;const ids=Array.from(document.querySelectorAll('#skillList input[data-skill]')).filter(x=>x.checked).map(x=>x.dataset.skill);try{await api(`/api/agents/${selected.id}/skills`,{method:'PUT',body:JSON.stringify({skill_ids:ids})});await refreshSkills();refreshPlugins()}catch(e){toast(e.message,4200);await refreshSkills()}}
 async function setSkill(id,enabled){if(!selected)return;const ids=Array.from(document.querySelectorAll('#skillList input[data-skill]')).filter(x=>x.checked).map(x=>x.dataset.skill);try{await api(`/api/agents/${selected.id}/skills`,{method:'PUT',body:JSON.stringify({skill_ids:ids})});await refreshSkills();refreshPlugins()}catch(e){toast(e.message,4200);await refreshSkills()}}
 async function refreshMcpServers(){const box=document.querySelector('#mcpList');if(!selected){box.textContent='选择 Agent 后配置 MCP 服务';return}if(!selected.permissions?.['mcp.configure']){box.textContent='先打开「管理 MCP 服务」权限并保存';return}try{mcpServers=await api(`/api/agents/${selected.id}/mcp/servers`);box.innerHTML=mcpServers.length?mcpServers.map(s=>`<div class="event"><b>${esc(s.name)}</b><br><span class="muted">${esc(s.command)} · ${s.args.map(esc).join(' ')}</span><button class="quiet danger" style="float:right" onclick="removeMcpServer('${s.server_id}')">移除</button></div>`).join(''):'尚未配置 MCP 服务'}catch(e){box.textContent=e.message}}
 async function addMcpServer(){if(!selected)return toast('请先选择 Agent');try{const args=JSON.parse(document.querySelector('#mcpArgs').value||'[]'),env_refs=JSON.parse(document.querySelector('#mcpEnvRefs').value||'{}');if(!confirm('将启动你配置的 MCP 命令进行连接检查。只配置你信任的服务。'))return;const result=await api(`/api/agents/${selected.id}/mcp/servers`,{method:'POST',body:JSON.stringify({name:document.querySelector('#mcpName').value,command:document.querySelector('#mcpCommand').value,args,env_refs})});document.querySelector('#mcpName').value='';document.querySelector('#mcpCommand').value='';document.querySelector('#mcpArgs').value='';document.querySelector('#mcpEnvRefs').value='';await refreshMcpServers();toast(`MCP 服务已连接，发现 ${result.tool_names.length} 个工具`)}catch(e){toast(typeof e.message==='string'?e.message:JSON.stringify(e.message))}}
@@ -1021,7 +1068,7 @@ async function removeMcpServer(id){if(!confirm('移除此 Agent 的 MCP 服务�
 async function refreshTasks(){const box=document.querySelector('#taskList');if(!selected){box.innerHTML='<div class="empty">选择 Agent 后显示任务状态</div>';return}try{const tasks=await api(`/api/agents/${selected.id}/node-tasks`);box.innerHTML=tasks.slice(0,8).map(t=>{let action=t.task_type==='desktop'?'本机桌面操作':t.task_type==='command'?'沙盒命令':t.task_type==='restore'?'工作区恢复':'节点任务';try{if(t.task_type==='desktop')action+=' · '+JSON.parse(t.instruction).action}catch{}const status={queued:'排队中',running:'执行中',completed:'已完成',failed:'失败',interrupted:'结果未知'}[t.status]||t.status;const detail=t.status==='interrupted'?'操作可能已生效，请先检查设备再决定是否重试':t.result?.message||'';const changes=t.result?.file_changes||[];const restore=t.result?.checkpoint_id&&['command','restore'].includes(t.task_type)&&t.status!=='interrupted';const screenshot=t.task_type==='desktop'&&t.result?.screenshot_available&&selected.permissions?.['desktop.view'];return `<div class="event"><time>${esc(new Date(t.updated_at).toLocaleTimeString())} · ${esc(status)}</time>${esc(action)}${detail?`<div class="muted" style="margin-top:4px">${esc(detail)}</div>`:''}${screenshot?`<button class="quiet" style="margin:5px 5px 0 0" onclick="showNodeTaskScreenshot('${t.task_id}')">查看截图</button>`:''}${changes.map((change,index)=>`<button class="quiet" style="margin:5px 5px 0 0" onclick="showNodeTaskDiff('${t.task_id}',${index})">查看 Diff：${esc(change.path)}</button>`).join('')}${restore?`<button class="quiet" style="margin-top:5px" ${selected.permissions?.['workspace.write']?'':'disabled'} onclick="restoreNodeTask('${t.task_id}')">恢复此命令前状态</button>`:''}</div>`}).join('')||'<div class="empty">暂无节点任务</div>'}catch(e){box.innerHTML=`<div class="empty">${esc(e.message)}</div>`}}
 async function showNodeTaskDiff(taskId,index){if(!selected)return;try{const tasks=await api(`/api/agents/${selected.id}/node-tasks`),task=tasks.find(item=>item.task_id===taskId),change=task?.result?.file_changes?.[index];if(!change)return toast('差异记录不存在');openDiff(change.path,change.diff)}catch(e){toast(e.message)}}
 async function restoreNodeTask(taskId){if(!selected)return;if(!selected.permissions?.['workspace.write'])return toast('恢复节点工作区需要「修改文件」权限');if(!confirm('将在原执行节点上恢复此命令前的工作区状态，并先保存当前状态。继续吗？'))return;try{await api(`/api/agents/${selected.id}/node-tasks/${taskId}/restore`,{method:'POST'});await refreshTasks();toast('恢复任务已发送到原执行节点')}catch(e){toast(e.message)}}
-const toolZh={workspace_write:'写入工作区文件',workspace_read:'读取工作区文件',sandbox_command:'运行终端命令',local_desktop:'操作本机桌面',github:'GitHub 操作',memory_save:'保存长期记忆'};
+const toolZh={workspace_list:'列出工作区目录',workspace_write:'写入工作区文件',workspace_edit:'精确修改工作区文件',workspace_read:'读取工作区文件',sandbox_command:'运行终端命令',local_desktop:'读取或操作本机桌面',github:'GitHub 操作',memory_save:'保存长期记忆'};
 function toolLabel(n){return toolZh[n]||n||'工具调用'}
 function approvalCardHtml(p){return `<div class="approval-card" data-approval="${esc(p.approval_id)}"><div class="approval-head"><div class="approval-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7Z"/><path d="m9 12 2 2 4-4"/></svg></div><div><div class="approval-kicker">需要你的确认后继续执行</div><div class="approval-title">${esc(toolLabel(p.tool_name))}</div><div class="muted" style="font-size:11px;margin-top:2px">${esc(p.tool_name)}</div></div></div><div class="approval-card-body"><details class="approval-detail"><summary>查看操作参数</summary><pre class="approval-args">${esc(JSON.stringify(p.arguments||{},null,2))}</pre></details><div class="approval-actions"><button class="primary" onclick="decideApproval('${esc(p.approval_id)}','allow',false)">允许一次</button><button onclick="decideApproval('${esc(p.approval_id)}','allow',true)">始终允许此工具</button><button class="deny" onclick="decideApproval('${esc(p.approval_id)}','deny',false)">拒绝</button></div></div></div>`}
 function showApprovalCard(payload){if(!payload?.approval_id)return;const host=activeReply?activeReply.toolLog:document.querySelector('#messageList');if(!host)return;host.insertAdjacentHTML('beforeend',approvalCardHtml(payload));const sc=document.querySelector('#conversation');sc.scrollTop=sc.scrollHeight}
@@ -1039,10 +1086,10 @@ async function installPlugin(){const input=document.querySelector('#pluginUrl');
 async function uninstallPlugin(id){if(!confirm('卸载这个插件，并删除它导入的 Skills？（已启用这些 Skill 的 Agent 会一并移除）'))return;try{await api(`/api/plugins/${id}`,{method:'DELETE'});toast('插件已卸载');await refreshPlugins();await refreshSkills()}catch(e){toast(e.message)}}
 async function togglePlugin(id,enabled){if(!selected)return toast('请先选择 Agent');try{await api(`/api/agents/${selected.id}/plugins/${id}`,{method:'PUT',body:JSON.stringify({enabled})});await refreshPlugins();toast(enabled?'插件指令已启用':'插件指令已停用')}catch(e){toast(e.message)}}
 function exportPlugin(id){const a=document.createElement('a');a.href=`/api/plugins/${encodeURIComponent(id)}/export`;a.download='';document.body.append(a);a.click();a.remove();toast('正在导出兼容 DSH 的技能包')}
-const CAP_LABELS={'workspace.read':'读取工作区文件','workspace.write':'写入工作区文件','terminal.run':'运行终端命令（Docker 沙盒）','network.access':'终端命令联网','desktop.view':'查看本机屏幕','desktop.control':'控制本机界面（点击 / 输入）','mcp.configure':'管理 MCP 服务','mcp.call':'调用 MCP 工具'};
+const CAP_LABELS={'workspace.read':'列出目录、读取工作区文件','workspace.write':'新建、精确修改工作区文件','terminal.run':'运行终端命令（Docker 优先，本机兜底）','network.access':'允许终端命令联网','desktop.view':'读取屏幕文字、控件和截图','desktop.control':'控制本机界面（点击 / 中文输入）','mcp.configure':'管理 MCP 服务','mcp.call':'调用 MCP 工具'};
 function refreshPermissions(){const box=document.querySelector('#permissionList');if(!box)return;if(!selected){box.innerHTML='<div class="empty">选择 Agent 后查看</div>';return}const perms=selected.permissions||{};box.innerHTML=Object.keys(CAP_LABELS).map(k=>`<label class="perm-row"><span>${esc(CAP_LABELS[k])}<br><span class="muted" style="font-size:11px">${k}</span></span><input type="checkbox" data-cap="${k}" ${perms[k]?'checked':''} onchange="selected.permissions['${k}']=this.checked"></label>`).join('')}
 async function savePermissions(){if(!selected)return toast('请先选择 Agent');const payload={};document.querySelectorAll('#permissionList input[data-cap]').forEach(x=>{payload[x.dataset.cap]=x.checked});try{await api(`/api/agents/${selected.id}/permissions`,{method:'PUT',body:JSON.stringify(payload)});selected.permissions=payload;toast('基础权限已保存');refreshSkills();refreshMcpServers()}catch(e){toast(e.message)}}
-async function refreshLocalDesktop(){const box=document.querySelector('#localDesktopStatus');if(!box)return;try{const info=await api('/api/local-desktop/status');box.textContent=info.status}catch(e){box.textContent=e.message}}
+async function refreshLocalDesktop(){const box=document.querySelector('#localDesktopStatus');if(!box)return;try{const info=await api('/api/local-desktop/status');box.textContent=info.status;box.style.color=info.available&&info.screen_recording!==false&&info.accessibility!==false?'var(--ok)':'var(--danger)'}catch(e){box.textContent=e.message;box.style.color='var(--danger)'}}
 
 let cloudStatus={configured:false,connected:false};
 let cloudFirstRun=false;
@@ -1140,6 +1187,8 @@ function updateRelayUI(info){
   const d=document.querySelector('#relayDesktop');
   d.textContent=relayStatus.desktop_online?('在线（每 '+relayStatus.poll_seconds+' 秒轮询）'):'离线 / 等待首次轮询';
   d.style.color=relayStatus.desktop_online?'var(--ok)':'var(--danger)';
+  const pill=document.querySelector('#cloudPill'),pillText=document.querySelector('#cloudPillText');
+  if(pill&&pillText){pill.classList.toggle('on',!!relayStatus.desktop_online);pill.onclick=()=>openSettings('relay');pillText.textContent=relayStatus.desktop_online?'手机远程 · 电脑在线':'手机远程 · 等待电脑';pill.title='打开官方服务器手机远程设置'}
   const link=document.querySelector('#relayMobileLink');if(link&&relayStatus.url){link.textContent=relayStatus.url;link.href=relayStatus.url}
 }
 async function refreshOfficialRelayStatus(populate){
@@ -1337,6 +1386,7 @@ async function disconnectEmail(){
   }catch(e){toast(e.message)}
 }
 async function initCloudOnboarding(){
+  const relay=await refreshOfficialRelayStatus(false);if(relay&&relay.configured)return;
   const info=await refreshCloudStatus();
   if(info&&info.configured&&info.connected)return;
   let skipped=false;try{skipped=localStorage.getItem('opa-cloud-onboard-skipped')==='1'}catch{}
@@ -1344,8 +1394,8 @@ async function initCloudOnboarding(){
 }
 function addEvent(e){if(e.agent_id&&e.agent_id!==selected?.id)return;events++;document.querySelector('#eventCount').textContent=events;const box=document.querySelector('#eventList');if(events===1)box.innerHTML='';const labels={'model.error':'模型请求失败','model.request_failed':'模型请求失败','approval.requested':'等待你的授权','approval.resolved':'授权已处理','agent.approval_policy_changed':'授权策略已更改','agent.workspace_scope_changed':'工作区范围已更改','agent.tool_grant_removed':'已移除工具授权','memory.saved':'长期记忆已保存','memory.deleted':'长期记忆已删除','agent.conversation_cleared':'对话已清空','provider.configured':'模型已连接','provider.removed':'模型已移除','agent.message_received':'收到新消息','agent.response':'生成回复','plugin.installed':'插件已安装','plugin.removed':'插件已卸载','agent.plugin_toggled':'插件状态已更改','cloud.connected':'云服务器已连接','cloud.deployed':'云端 OPA 已部署','cloud.disconnected':'云服务器已断开','email.connected':'远程邮箱已连接','email.disconnected':'远程邮箱已断开','relay.connected':'官方服务器已连接','relay.disconnected':'官方服务器已断开','relay.command_received':'收到手机官方服务器指令','relay.reply_sent':'已回传指令结果','email.command_received':'收到手机邮件指令','email.reply_sent':'已发送邮件','agent.state_changed':'Agent 状态变化','tool.started':'开始调用工具','tool.finished':'工具执行结束','node_task.queued':'节点任务已排队','node_task.started':'节点开始执行任务','node_task.completed':'节点任务已完成','node_task.failed':'节点任务失败','node.disconnected':'执行节点已断开','node.revoked':'节点授权已撤销','workspace.checkpoint_created':'已创建工作区检查点','workspace.node_checkpoint_created':'已创建节点工作区快照','workspace.file_changed':'工作区文件已修改','workspace.checkpoint_restored':'工作区检查点已恢复','mcp.server_added':'MCP 服务已添加','mcp.server_removed':'MCP 服务已移除','mcp.server_unavailable':'MCP 服务暂不可用'};const row=document.createElement('div');row.className='event';row.innerHTML=`<time>${new Date(e.created_at).toLocaleTimeString()}</time>${esc(labels[e.kind]||e.kind)}${e.payload?.name?'：'+esc(e.payload.name):''}${e.payload?.to?'：'+esc(stateLabels[e.payload.to]||e.payload.to):''}${e.payload?.path?' · '+esc(e.payload.path):''}`;if(e.kind==='workspace.file_changed'&&e.payload?.diff){const diffButton=document.createElement('button');diffButton.className='quiet';diffButton.style.marginTop='6px';diffButton.textContent='查看 Diff';diffButton.onclick=()=>openDiff(e.payload.path||'工作区文件',e.payload.diff);row.append(diffButton)}box.prepend(row);if(e.agent_id===selected?.id&&e.kind.startsWith('node_task.'))refreshTasks();if(e.kind==='node.disconnected'||e.kind==='node.revoked')refreshTasks();if(e.kind.startsWith('workspace.checkpoint_'))refreshCheckpoints();const dr=document.querySelector('#drawerEventList');if(dr){const key=String(e.agent_id||'');if(dr.dataset.agent!==key){dr.dataset.agent=key;dr.innerHTML=''}if(events===1&&!dr.children.length)dr.innerHTML='';if(events===1&&dr.querySelector('.empty'))dr.innerHTML='';const clone=row.cloneNode(true);dr.prepend(clone);while(dr.children.length>30)dr.lastChild.remove()}}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-api('/health').then(()=>document.querySelector('#sandboxState').textContent='Docker 状态未知').catch(()=>document.querySelector('#sandboxState').textContent='未检测');document.querySelector('#prompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage()}});refresh().then(()=>{if(!selected&&agents.length)selectAgent(agents[0].id)});refreshProviders();refreshNodes();document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeSettings();closeProvider();closeDiff();closeScreenshot();closePlusMenu();toggleActivity(false)}});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){const m=document.querySelector('#cloudModal');if(m&&m.style.display==='grid')skipCloudOnboard()}});document.querySelector('#agentSearch').addEventListener('input',e=>{agentFilter=e.target.value.trim();renderAgents()});document.querySelector('#prompt').addEventListener('input',e=>{const t=e.target;t.style.height='auto';t.style.height=Math.min(t.scrollHeight,180)+'px'});document.querySelector('#providerSelect').addEventListener('change',e=>{const p=providers.find(x=>x.provider_id===e.target.value);if(p)document.querySelector('#modelValue').textContent=p.model});document.querySelector('#welcomeCharacter').innerHTML=MASCOT_SVG;refreshLocalDesktop();initCloudOnboarding();
+document.querySelector('#sandboxState').textContent='Docker 优先；不可用时自动使用本机工作区';document.querySelector('#prompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage()}});refresh().then(()=>{if(!selected&&agents.length)selectAgent(agents[0].id)});refreshProviders();refreshNodes();document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeSettings();closeProvider();closeDiff();closeScreenshot();closePlusMenu();toggleActivity(false)}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){const m=document.querySelector('#cloudModal');if(m&&m.style.display==='grid')skipCloudOnboard()}});document.querySelector('#agentSearch').addEventListener('input',e=>{agentFilter=e.target.value.trim();renderAgents()});document.querySelector('#prompt').addEventListener('input',e=>{if(characterState==='error')setCharacterState('idle');const t=e.target;t.style.height='auto';t.style.height=Math.min(t.scrollHeight,180)+'px'});document.querySelector('#providerSelect').addEventListener('change',e=>{const p=providers.find(x=>x.provider_id===e.target.value);if(p)document.querySelector('#modelValue').textContent=p.model});document.querySelector('#welcomeCharacter').innerHTML=MASCOT_SVG;refreshLocalDesktop();initCloudOnboarding();
 const ws=new WebSocket(`${location.protocol==='https:'?'wss':'ws'}://${location.host}/api/events`);
 ws.onmessage=e=>{const v=JSON.parse(e.data);
   if(v.kind==='agent.delta'){if(v.agent_id===selected?.id&&activeReply){const chunk=v.payload?.text||'';if(chunk){activeReply.raw+=chunk;activeReply.started=true;activeReply.text.innerHTML=mdToHtml(activeReply.raw);const sc=document.querySelector('#conversation');sc.scrollTop=sc.scrollHeight}}return}

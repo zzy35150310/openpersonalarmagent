@@ -32,6 +32,7 @@ def test_desktop_backend_limits_actions_and_encodes_screenshot(monkeypatch):
         hotkey=lambda *keys: calls.append(("hotkey", keys)),
     )
     monkeypatch.setitem(sys.modules, "pyautogui", backend)
+    monkeypatch.setattr(desktop, "_send_hotkey", lambda _backend, keys: calls.append(("hotkey", tuple(keys))))
     screenshot = perform_desktop_action({"action": "screenshot"})
     assert base64.b64decode(screenshot["image_base64"]) == b"png-data"
     assert perform_desktop_action({"action": "click", "x": 1, "y": 2})["action"] == "click"
@@ -98,3 +99,23 @@ def test_desktop_permission_is_enforced_and_routes_only_to_local(tmp_path, monke
         claimed = client.get(f"/api/nodes/{paired['node_id']}/tasks/next", headers={"X-Node-Token": paired["node_token"]}).json()
         assert json.loads(claimed["instruction"]) == {"action": "scroll", "x": 20, "y": 10, "amount": -3}
 
+
+def test_click_text_ignores_invisible_menu_items(monkeypatch):
+    invisible = {"role": "AXMenuItem", "title": "系统设置", "ref": 11, "x": 0, "y": 0, "bounds": [0, 0, 0, 0]}
+    visible = {"role": "AXButton", "description": "设置", "ref": 22, "x": 50, "y": 60, "bounds": [30, 40, 40, 40]}
+    monkeypatch.setattr(desktop, "_ax_tree", lambda: ({"name": "OPA"}, [invisible, visible]))
+    monkeypatch.setattr(desktop, "_release_elements", lambda _items: None)
+    pressed = []
+    monkeypatch.setattr(desktop, "_ax_press", lambda ref: pressed.append(ref) or True)
+    result = desktop.click_screen_text("设置")
+    assert result["matched"]["description"] == "设置"
+    assert pressed == [22]
+
+
+def test_macos_hotkey_uses_native_system_events(monkeypatch):
+    monkeypatch.setattr(desktop.sys, "platform", "darwin")
+    calls = []
+    monkeypatch.setattr(desktop.subprocess, "run", lambda command, **kwargs: calls.append(command) or SimpleNamespace(returncode=0, stderr=""))
+    desktop._send_hotkey(None, ["command", "v"])
+    assert calls[0][0] == "/usr/bin/osascript"
+    assert 'keystroke "v" using {command down}' in calls[0][-1]

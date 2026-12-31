@@ -16,7 +16,7 @@ OPA 是面向个人使用的开源智能体运行与管理环境。本仓库从�
 
 ## 当前状态
 
-当前切片提供 FastAPI 控制面、Agent 生命周期 API、OpenAI-compatible 模型适配器（含 SSE 流式输出）、显式工作区授权、文件变更记录与检查点、节点登记协议和 WebSocket 事件流。模型服务配置保存在 `state/providers.json`（文件权限 `0600`，不写入数据库或普通日志），服务重启后自动恢复，API 列表不回显 API Key。对话记录按 Agent 持久化，工作台刷新后可恢复历史消息并支持「新对话」清空。长期记忆按 Agent 保存在 SQLite `memories` 表，可在工作台增删，并在每次对话时注入系统提示词；内置 `memory_save` 工具允许模型按用户要求主动记录。Docker 沙盒适配器会检测 daemon；Docker 不可用时返回明确错误。
+当前切片提供 FastAPI 控制面、Agent 生命周期 API、OpenAI-compatible 模型适配器（含 SSE 流式输出）、显式工作区授权、文件变更记录与检查点、节点登记协议和 WebSocket 事件流。文件工具支持目录列表、分段读取、精确局部编辑和完整覆盖；命令优先使用 Docker，Docker 不可用时会在已经授权的本机工作区执行。桌面工具支持无视觉读屏、按控件文字点击、中文输入、打开应用、逻辑坐标截图与鼠标键盘操作；吉祥物只随真实任务状态变化。模型服务配置保存在 `state/providers.json`（文件权限 `0600`，不写入数据库或普通日志），服务重启后自动恢复，API 列表不回显 API Key。对话记录按 Agent 持久化，工作台刷新后可恢复历史消息并支持「新对话」清空。长期记忆按 Agent 保存在 SQLite `memories` 表，可在工作台增删，并在每次对话时注入系统提示词；内置 `memory_save` 工具允许模型按用户要求主动记录。
 
 ## 本地启动
 
@@ -36,7 +36,7 @@ API 文档：`http://127.0.0.1:8000/docs`
 `packaging/macos/build_dmg.sh` 会生成独立的 `OPA.app`（Swift + WKWebView 壳应用，内置 PyInstaller 打包的控制面服务与 `node` 子命令）并制作 DMG 安装包：安装窗口带背景图与使用提示，`OPA.app` 与 `Applications` 快捷方式按固定位置排布，卷和 App 均带图标。
 
 ```bash
-packaging/macos/build_dmg.sh "$HOME/Desktop/OPA-0.1.0-macOS-arm64.dmg"
+packaging/macos/build_dmg.sh "$HOME/Desktop/OPA-0.1.1-macOS-arm64.dmg"
 ```
 
 打开 DMG 后将 `OPA.app` 拖入 `Applications` 即可。双击启动后 App 会自动拉起内置服务（默认 `http://127.0.0.1:8000`，端口占用时顺延到 8001 等）并在窗口内打开工作台，退出 App 时自动结束内置服务。应用数据保存在 `~/Library/Application Support/OPAA`，服务日志位于 `~/Library/Logs/OPAA/server.log`。安装包为 ad-hoc 签名，若首次打开提示无法验证开发者，请在 `OPA` 上点右键 → 打开。菜单「工具」→「显示本地节点命令」可查看用内置二进制启用本地节点（桌面截图/控制）的方法。
@@ -50,7 +50,7 @@ python -m runtime.nodes.connector pair --server http://127.0.0.1:8000 --code '<�
 python -m runtime.nodes.connector run
 ```
 
-配对前可运行 `python -m runtime.nodes.connector doctor --node-type local` 检查 Python、Docker、桌面依赖和图形会话；桌面能力未就绪时命令会返回非零状态并给出诊断。需要桌面操作时，先在运行连接器的 Python 环境安装可选依赖：`python -m pip install -e '.[desktop]'`。连接器可提供本机屏幕截图、点击、文字输入、单键与组合键、滚动和拖拽；桌面任务只调度到 Local Node。节点面板的「测试屏幕截图」可以在未配置模型时验证截图链路；Agent 获取的截图会在节点任务列表提供查看入口，并通过受 `desktop.view` 保护的接口按需读取。配对与心跳会报告依赖和图形会话检测结果，工作台会显示诊断文本；macOS、Windows 或 Linux 仍可能要求授予辅助功能或屏幕录制权限。在 Agent 权限中分别打开「查看本机屏幕」和「控制本机界面」后才会执行。服务端保存节点令牌哈希，连接器凭据文件使用当前用户权限（`0600`）。跨设备工作区同步尚未完成；Local Node 必须映射一个明确授权且本机可访问的工作区目录。
+配对前可运行 `python -m runtime.nodes.connector doctor --node-type local` 检查 Python、Docker、桌面依赖和图形会话。没有配对节点时，内置服务也能直接操作本机。连接器可提供无视觉读屏、截图、按文字点击、中文输入、打开应用、单键与组合键、滚动和拖拽；桌面任务只调度到 Local Node。「设置 → 电脑与文件」可直接验证文字读屏和截图，并可打开 macOS 系统权限设置。Agent 获取的截图会在节点任务列表提供查看入口，并通过受 `desktop.view` 保护的接口按需读取。配对与心跳会报告依赖和权限诊断文本；macOS、Windows 或 Linux 仍可能要求授予辅助功能或屏幕录制权限。读屏需要辅助功能权限，截图需要屏幕录制权限。服务端保存节点令牌哈希，连接器凭据文件使用当前用户权限（`0600`）。跨设备工作区同步尚未完成；Local Node 必须映射一个明确授权且本机可访问的工作区目录。
 
 工作台会列出所选 Agent 最近 8 项节点任务及排队、执行、完成、失败或结果未知状态。运行中节点失联时，任务不会自动重放；请先检查设备实际状态再决定是否重新发起操作。
 

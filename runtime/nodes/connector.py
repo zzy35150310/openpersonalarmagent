@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from runtime.sandbox.docker import DockerSandbox
+from runtime.sandbox.docker import DockerSandbox, SandboxUnavailable
 from runtime.nodes.desktop import DesktopUnavailable, desktop_status, perform_desktop_action
 from runtime.nodes.workspace_snapshots import checkpoint_workspace, file_changes, read_workspace, restore_workspace
 
@@ -88,7 +88,7 @@ def pair(args: argparse.Namespace) -> None:
     bindings = dict(args.workspace)
     docker_ready = docker_available()
     desktop_report = desktop_status() if args.node_type == "local" else "仅 Local Node 支持桌面操作"
-    capabilities = (["workspace.restore"] if bindings else []) + (["sandbox.command"] if bindings and docker_ready else []) + (["desktop.control", "desktop.view"] if desktop_report.startswith("桌面依赖与图形会话基础检测通过") else [])
+    capabilities = (["workspace.restore"] if bindings else []) + (["sandbox.command"] if bindings else []) + (["desktop.control", "desktop.view"] if desktop_report.startswith("桌面依赖与图形会话基础检测通过") else [])
     report = {
         "node_type": args.node_type,
         "operating_system": platform.system().lower(),
@@ -113,15 +113,26 @@ def pair(args: argparse.Namespace) -> None:
     if args.node_type == "local":
         print(f"桌面能力：{desktop_report}")
     if bindings and not docker_ready:
-        print("沙盒命令能力尚不可用；请启动 Docker，节点会在后续心跳中更新能力。", file=sys.stderr)
+        print("Docker 不可用时会改为在本机已授权工作区执行命令。")
     print(f"本地凭据已保存到：{args.state_file}")
 
 
 async def heartbeat(client: httpx.AsyncClient, state: dict[str, Any], status: str) -> None:
     desktop_report = desktop_status() if state["node_type"] == "local" else "仅 Local Node 支持桌面操作"
-    capabilities = (["workspace.restore"] if state["workspaces"] else []) + (["sandbox.command"] if state["workspaces"] and docker_available() else []) + (["desktop.control", "desktop.view"] if desktop_report.startswith("桌面依赖与图形会话基础检测通过") else [])
+    capabilities = (["workspace.restore"] if state["workspaces"] else []) + (["sandbox.command"] if state["workspaces"] else []) + (["desktop.control", "desktop.view"] if desktop_report.startswith("桌面依赖与图形会话基础检测通过") else [])
     body = {"report": {"node_type": state["node_type"], "operating_system": platform.system().lower(), "architecture": platform.machine(), "cpu": os.cpu_count() or 0, "memory_mb": memory_mb(), "capabilities": capabilities, "desktop_status": desktop_report, "workspace_ids": list(state["workspaces"]), "status": status}}
     await client.post(f"{state['server']}/api/nodes/{state['node_id']}/heartbeat", headers={"X-Node-Token": state["node_token"]}, json=body)
+
+
+def run_node_command(workspace: Path, command: str, network: bool, timeout: int) -> dict[str, Any]:
+    try:
+        result = DockerSandbox().run(workspace, command, network, timeout)
+        result["execution_mode"] = "docker"
+        return result
+    except SandboxUnavailable:
+        from runtime.local_shell import run_local_command
+
+        return run_local_command(workspace, command, timeout)
 
 
 async def process_task(client: httpx.AsyncClient, state: dict[str, Any], task: dict[str, Any]) -> None:
@@ -141,7 +152,7 @@ async def process_task(client: httpx.AsyncClient, state: dict[str, Any], task: d
             workspace_before = read_workspace(workspace_path)
             task_checkpoint_id = checkpoint_workspace(workspace_path, checkpoint_root)
             await client.post(f"{state['server']}/api/nodes/{node_id}/tasks/{task_id}/events", headers=token_header, json={"kind": "log", "payload": {"message": "命令已交给本机 Docker 沙盒"}})
-            run = asyncio.create_task(asyncio.to_thread(DockerSandbox().run, workspace_path, task["command"], task["network"], task["timeout"]))
+            run = asyncio.create_task(asyncio.to_thread(run_node_command, workspace_path, task["command"], task["network"], task["timeout"]))
             while not run.done():
                 await heartbeat(client, state, "busy")
                 await asyncio.wait({run}, timeout=15)
