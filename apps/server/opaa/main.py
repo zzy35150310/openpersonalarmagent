@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from core.agent.tools import TOOL_DEFINITIONS, ToolExecutor
 from core.agent.skills import Skill, discover_skills, skill_prompt
 from core.agent.mcp import MCPError, MCPServer, MCPStdioSession, call_session_tool, list_tools as list_mcp_tools, model_tool_name
-from core.model_gateway.adapters import decode_responses_message, response_tool_definitions, responses_input
+from core.model_gateway.adapters import ChatStreamAccumulator, decode_responses_message, response_tool_definitions, responses_input
 from core.model_gateway.catalog import PROVIDER_CATALOG, public_catalog
 from packages.protocol.node import NodeHeartbeat, NodeReport, NodeTaskCreate, NodeTaskEvent, NodeTaskResult, PairRequest
 from runtime.nodes.registry import choose_node, is_fresh, new_node_token, new_pairing_code, token_hash, token_matches
@@ -64,6 +64,7 @@ def initialize() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     initialize()
+    load_providers()
     yield
 
 
@@ -88,6 +89,7 @@ class AgentCreate(BaseModel):
 
 
 class ProviderConfig(BaseModel):
+    provider_id: str | None = None
     endpoint: str
     api_key: str
     model: str
@@ -140,10 +142,50 @@ providers: dict[str, ProviderConfig] = {}
 subscribers: set[asyncio.Queue] = set()
 
 
-async def emit(agent_id: str | None, kind: str, payload: dict[str, Any]) -> None:
+def providers_file() -> Path:
+    return ROOT / "state" / "providers.json"
+
+
+def load_providers() -> None:
+    providers.clear()
+    path = providers_file()
+    if not path.is_file():
+        return
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(raw, list):
+        return
+    for item in raw:
+        try:
+            config = ProviderConfig.model_validate(item)
+        except ValueError:
+            continue
+        if not config.provider_id:
+            continue
+        config.api_format = config.api_format or PROVIDER_CATALOG.get(config.preset_id, {}).get("api_format", "chat_completions")
+        providers[config.provider_id] = config
+
+
+def save_providers() -> None:
+    path = providers_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = [config.model_dump() for config in providers.values()]
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        json.dump(payload, stream, ensure_ascii=False, indent=2)
+    try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+
+
+async def emit(agent_id: str | None, kind: str, payload: dict[str, Any], persist: bool = True) -> None:
     event = {"agent_id": agent_id, "kind": kind, "payload": payload, "created_at": now()}
-    with connect() as db:
-        db.execute("INSERT INTO events(agent_id,kind,payload,created_at) VALUES(?,?,?,?)", (agent_id, kind, json.dumps(payload), event["created_at"]))
+    if persist:
+        with connect() as db:
+            db.execute("INSERT INTO events(agent_id,kind,payload,created_at) VALUES(?,?,?,?)", (agent_id, kind, json.dumps(payload), event["created_at"]))
     for queue in tuple(subscribers):
         await queue.put(event)
 
@@ -615,7 +657,7 @@ def set_permissions(agent_id: str, permissions: dict[str, bool]) -> dict[str, bo
 
 
 @app.post("/api/providers")
-def configure_provider(body: ProviderConfig) -> dict[str, Any]:
+async def configure_provider(body: ProviderConfig) -> dict[str, Any]:
     if body.preset_id not in PROVIDER_CATALOG:
         raise HTTPException(400, "Unknown provider preset")
     if not body.endpoint.startswith(("https://", "http://")):
@@ -624,8 +666,41 @@ def configure_provider(body: ProviderConfig) -> dict[str, Any]:
         raise HTTPException(400, "API Key and Model ID are required")
     body.api_format = body.api_format or PROVIDER_CATALOG[body.preset_id]["api_format"]
     provider_id = str(uuid.uuid4())
+    body.provider_id = provider_id
     providers[provider_id] = body
-    return {"provider_id": provider_id, "preset_id": body.preset_id, "provider_name": PROVIDER_CATALOG[body.preset_id]["name"], "model": body.model, "api_format": body.api_format, "capabilities": body.capabilities, "secret_storage": "process_memory"}
+    save_providers()
+    await emit(None, "provider.configured", {"provider_id": provider_id, "model": body.model})
+    return {"provider_id": provider_id, "preset_id": body.preset_id, "provider_name": PROVIDER_CATALOG[body.preset_id]["name"], "model": body.model, "api_format": body.api_format, "capabilities": body.capabilities, "secret_storage": "local_file_0600"}
+
+
+@app.delete("/api/providers/{provider_id}")
+async def delete_provider(provider_id: str) -> dict[str, str]:
+    if providers.pop(provider_id, None) is None:
+        raise HTTPException(404, "Provider not found")
+    save_providers()
+    await emit(None, "provider.removed", {"provider_id": provider_id})
+    return {"provider_id": provider_id, "status": "removed"}
+
+
+@app.get("/api/agents/{agent_id}/messages")
+def list_messages(agent_id: str) -> list[dict[str, Any]]:
+    agent_row(agent_id)
+    with connect() as db:
+        rows = db.execute("SELECT id,role,content,extra,created_at FROM conversation_messages WHERE agent_id=? ORDER BY id", (agent_id,)).fetchall()
+    return [
+        {"id": row["id"], "role": row["role"], "content": row["content"] or "", "extra": json.loads(row["extra"] or "{}"), "created_at": row["created_at"]}
+        for row in rows
+        if row["role"] in {"user", "assistant"} and (row["role"] == "user" or (row["content"] or "").strip())
+    ]
+
+
+@app.delete("/api/agents/{agent_id}/messages")
+async def clear_messages(agent_id: str) -> dict[str, str]:
+    agent_row(agent_id)
+    with connect() as db:
+        db.execute("DELETE FROM conversation_messages WHERE agent_id=?", (agent_id,))
+    await emit(agent_id, "agent.conversation_cleared", {})
+    return {"agent_id": agent_id, "status": "cleared"}
 
 
 @app.post("/api/agents/{agent_id}/chat")
@@ -673,21 +748,40 @@ async def chat(agent_id: str, body: ChatRequest) -> dict[str, Any]:
             for _ in range(8):
                 if config.api_format == "responses":
                     instructions, input_items = responses_input(messages)
-                    request_data: dict[str, Any] = {"model": config.model, "instructions": instructions, "input": input_items}
+                    request_data = {"model": config.model, "instructions": instructions, "input": input_items}
                     if use_tools:
                         request_data["tools"] = response_tool_definitions(tool_definitions)
                         request_data["tool_choice"] = "auto"
                     request_url = config.endpoint.rstrip("/") + "/responses"
+                    response = await client.post(request_url, headers={"Authorization": f"Bearer {config.api_key}"}, json=request_data)
+                    response.raise_for_status()
+                    model_message = decode_responses_message(response.json())
                 else:
                     request_data = {"model": config.model, "messages": messages}
                     if use_tools:
                         request_data["tools"] = tool_definitions
                         request_data["tool_choice"] = "auto"
                     request_url = config.endpoint.rstrip("/") + "/chat/completions"
-                response = await client.post(request_url, headers={"Authorization": f"Bearer {config.api_key}"}, json=request_data)
-                response.raise_for_status()
-                data = response.json()
-                model_message = decode_responses_message(data) if config.api_format == "responses" else data["choices"][0]["message"]
+                    headers = {"Authorization": f"Bearer {config.api_key}"}
+                    if "stream" in config.capabilities:
+                        request_data["stream"] = True
+                        accumulator = ChatStreamAccumulator()
+                        async with client.stream("POST", request_url, headers=headers, json=request_data) as response:
+                            response.raise_for_status()
+                            async for line in response.aiter_lines():
+                                stripped = line.strip()
+                                if not stripped.startswith("data:"):
+                                    continue
+                                delta_text = accumulator.feed(stripped[5:].strip())
+                                if delta_text:
+                                    await emit(agent_id, "agent.delta", {"text": delta_text}, persist=False)
+                                if accumulator.done:
+                                    break
+                        model_message = accumulator.message()
+                    else:
+                        response = await client.post(request_url, headers=headers, json=request_data)
+                        response.raise_for_status()
+                        model_message = response.json()["choices"][0]["message"]
                 tool_calls = model_message.get("tool_calls") or []
                 assistant_record = {"role": "assistant", "content": model_message.get("content")}
                 if tool_calls:

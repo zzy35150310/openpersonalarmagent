@@ -2,7 +2,55 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
+
+
+class ChatStreamAccumulator:
+    """累积 OpenAI-compatible chat.completion.chunk 流式分片。"""
+
+    def __init__(self) -> None:
+        self._content: list[str] = []
+        self._tool_calls: dict[int, dict[str, Any]] = {}
+        self.done = False
+
+    def feed(self, data: str) -> str:
+        """处理单个 SSE data 负载，返回本次新增的文本增量。"""
+        if data == "[DONE]":
+            self.done = True
+            return ""
+        chunk = json.loads(data)
+        choices = chunk.get("choices") or []
+        if not choices:
+            return ""
+        delta = choices[0].get("delta") or {}
+        text = delta.get("content")
+        if text:
+            self._content.append(str(text))
+        for call in delta.get("tool_calls") or []:
+            if not isinstance(call, dict):
+                continue
+            index = call.get("index")
+            if not isinstance(index, int):
+                index = len(self._tool_calls)
+            entry = self._tool_calls.setdefault(index, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+            if call.get("id"):
+                entry["id"] = str(call["id"])
+            if call.get("type"):
+                entry["type"] = str(call["type"])
+            function = call.get("function") or {}
+            if function.get("name"):
+                entry["function"]["name"] += str(function["name"])
+            if function.get("arguments"):
+                entry["function"]["arguments"] += str(function["arguments"])
+        return str(text) if text else ""
+
+    def message(self) -> dict[str, Any]:
+        tool_calls = [self._tool_calls[index] for index in sorted(self._tool_calls)]
+        for position, call in enumerate(tool_calls):
+            if not call["id"]:
+                call["id"] = f"call_stream_{position}"
+        return {"content": "".join(self._content) or None, "tool_calls": tool_calls}
 
 
 def response_tool_definitions(chat_tools: list[dict[str, Any]]) -> list[dict[str, Any]]:

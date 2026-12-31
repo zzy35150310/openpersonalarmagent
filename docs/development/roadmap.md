@@ -2,7 +2,11 @@
 
 ## 已实现（当前迭代）
 
-- Agent 对话历史持久化到本地 SQLite。
+- Agent 对话历史持久化到本地 SQLite，可通过 `GET /api/agents/{id}/messages` 读取并支持清空（「新对话」）。
+- 工作台刷新后恢复当前 Agent 的对话历史；WebSocket 实时推送模型流式文本增量（`agent.delta`）与工具调用状态。
+- 模型 Provider 配置持久化到 `state/providers.json`（`0600`），服务重启后自动恢复；列表不返回 API Key，支持删除。
+- 对话支持 OpenAI-compatible SSE 流式输出（`capabilities` 包含 `stream` 时启用），支持流式分片中的工具调用参数累积。
+- 桌面可选依赖补充 Pillow，修复 pyscreeze 无法截图的问题；已在 macOS 上用已配对 Local Node 完成真实桌面截图端到端验证。
 - OpenAI-compatible 工具调用循环；内置工作区读取、工作区写入、Docker 沙盒命令。
 - 工具执行层检查工作区和终端权限；路径逃逸拒绝；工作区写入和沙盒命令之前自动创建检查点。
 - 模型目录预设 OpenAI、DeepSeek、Kimi、GLM 与自定义兼容服务，并显式声明各 Provider 能力。
@@ -37,6 +41,4 @@ Multi-Agent、能力图谱、技能与插件市场、开发者 SDK 和评估系�
 
 ## 当前阻塞
 
-Docker daemon 未启动；模型凭据与模型端点尚未提供，因此不能执行真实容器隔离或在线模型验收。控制面本地开发暂用 SQLite，尚无用户认证与多租户隔离。
-
-模型目录默认值会随 Provider 官方发布调整；用户仍可编辑 API 地址和模型名称。当前 Key 仅进程内存保存，服务重启后需要重新配置。流式 token 输出、审批队列和跨设备工作区同步尚未实现。MCP stdio 子进程没有强制沙盒，配置只适用于信任的本地服务；配对码与用户认证/API 授权尚需生产级身份层保护，因此配对 API 只能在可信的本地或受保护环境使用。
+Docker daemon 未启动，因此终端沙盒命令（`sandbox_command`）仍不可用；启动 Docker 后 Local Node 心跳会自动上报 `sandbox.command` 能力。控制面本地开发暂用 SQLite，尚无用户认证与多租户隔离。模型目录默认值会随 Provider 官方发布调整；用户仍可编辑 API 地址和模型名称。审批队列（`WaitingApproval` 的实际审批流程）、长期记忆、流式 responses 格式、跨设备工作区同步尚未实现。MCP stdio 子进程没有强制沙盒，配置只适用于信任的本地服务；配对码与用户认证/API 授权尚需生产级身份层保护，因此配对 API 只能在可信的本地或受保护环境使用。

@@ -6,7 +6,7 @@ OPAA 是面向个人使用的开源智能体运行与管理环境。本仓库从
 
 ## 当前状态
 
-当前切片提供 FastAPI 控制面、Agent 生命周期 API、OpenAI-compatible 模型适配器、显式工作区授权、文件变更记录与检查点、节点登记协议和 WebSocket 事件流。Docker 沙盒适配器会检测 daemon；Docker 不可用时返回明确错误。
+当前切片提供 FastAPI 控制面、Agent 生命周期 API、OpenAI-compatible 模型适配器（含 SSE 流式输出）、显式工作区授权、文件变更记录与检查点、节点登记协议和 WebSocket 事件流。模型服务配置保存在 `state/providers.json`（文件权限 `0600`，不写入数据库或普通日志），服务重启后自动恢复，API 列表不回显 API Key。对话记录按 Agent 持久化，工作台刷新后可恢复历史消息并支持「新对话」清空。Docker 沙盒适配器会检测 daemon；Docker 不可用时返回明确错误。
 
 ## 本地启动
 
@@ -19,7 +19,7 @@ uvicorn apps.server.opaa.main:app --reload
 
 API 文档：`http://127.0.0.1:8000/docs`
 
-默认状态保存在 `state/opaa.db`，工作区根目录为 `workspaces/`。模型密钥通过 API 请求提交后仅保存在服务进程内存，不会写入数据库或日志；生产部署需替换为加密密钥存储。
+默认状态保存在 `state/opaa.db`，工作区根目录为 `workspaces/`。模型密钥保存在本机状态文件 `state/providers.json`（权限 `0600`，仅服务运行用户可读），请勿把该文件提交到版本库或分享给他人；生产部署需替换为系统密钥库等加密密钥存储。
 
 ## Cloud/Local Node
 
