@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <!-- OPA 标志：开放的 O、助手双眼、独立连接节点。纯代码矢量绘制。 -->
+  <path d="M98.6 94.6A48 48 0 1 1 96.5 27.8" stroke="#23262D" stroke-width="17" stroke-linecap="round"/>
+  <circle cx="48" cy="62" r="5" fill="#6467F2"/>
+  <circle cx="76" cy="62" r="5" fill="#6467F2"/>
+  <circle cx="105" cy="22" r="10" fill="#6467F2"/>
+</svg>

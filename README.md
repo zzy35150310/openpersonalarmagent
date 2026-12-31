@@ -1,8 +1,8 @@
-# OpenPersonalArmAgent（OPAA）
+# OPA · 开源个人智能体
 
-One Agent. Every Device. Your Own Intelligence.
+Open Personal Agent. One Agent. Every Device. Your Own Intelligence.
 
-OPAA 是面向个人使用的开源智能体运行与管理环境。本仓库从可运行的控制面 MVP 起步，逐步接入模型、受控执行节点和桌面/Web 客户端。
+OPA 是面向个人使用的开源智能体运行与管理环境。本仓库从可运行的控制面 MVP 起步，逐步接入模型、受控执行节点和桌面/Web 客户端。
 
 ## 当前状态
 
@@ -23,13 +23,13 @@ API 文档：`http://127.0.0.1:8000/docs`
 
 ## macOS 安装包（DMG）
 
-`packaging/macos/build_dmg.sh` 会生成独立的 `OPAA.app`（Swift + WKWebView 壳应用，内置 PyInstaller 打包的控制面服务与 `node` 子命令）并制作 DMG 安装包：安装窗口带背景图与使用提示，`OPAA.app` 与 `Applications` 快捷方式按固定位置排布，卷和 App 均带图标。
+`packaging/macos/build_dmg.sh` 会生成独立的 `OPA.app`（Swift + WKWebView 壳应用，内置 PyInstaller 打包的控制面服务与 `node` 子命令）并制作 DMG 安装包：安装窗口带背景图与使用提示，`OPA.app` 与 `Applications` 快捷方式按固定位置排布，卷和 App 均带图标。
 
 ```bash
-packaging/macos/build_dmg.sh "$HOME/Desktop/OPAA-0.1.0-macOS-arm64.dmg"
+packaging/macos/build_dmg.sh "$HOME/Desktop/OPA-0.1.0-macOS-arm64.dmg"
 ```
 
-打开 DMG 后将 `OPAA.app` 拖入 `Applications` 即可。双击启动后 App 会自动拉起内置服务（默认 `http://127.0.0.1:8000`，端口占用时顺延到 8001 等）并在窗口内打开工作台，退出 App 时自动结束内置服务。应用数据保存在 `~/Library/Application Support/OPAA`，服务日志位于 `~/Library/Logs/OPAA/server.log`。安装包为 ad-hoc 签名，若首次打开提示无法验证开发者，请在 `OPAA` 上点右键 → 打开。菜单「工具」→「显示本地节点命令」可查看用内置二进制启用本地节点（桌面截图/控制）的方法。
+打开 DMG 后将 `OPA.app` 拖入 `Applications` 即可。双击启动后 App 会自动拉起内置服务（默认 `http://127.0.0.1:8000`，端口占用时顺延到 8001 等）并在窗口内打开工作台，退出 App 时自动结束内置服务。应用数据保存在 `~/Library/Application Support/OPAA`，服务日志位于 `~/Library/Logs/OPAA/server.log`。安装包为 ad-hoc 签名，若首次打开提示无法验证开发者，请在 `OPA` 上点右键 → 打开。菜单「工具」→「显示本地节点命令」可查看用内置二进制启用本地节点（桌面截图/控制）的方法。
 
 ## Cloud/Local Node
 
@@ -56,6 +56,6 @@ Skills 是可选指令包，不需要插件运行时。内置 Skill 可在工作
 
 ## MCP
 
-MCP 可按 Agent 添加本地标准输入输出服务。先在权限区分别启用「管理 MCP 服务」和「调用 MCP 工具」，然后填写服务名、可执行命令、参数 JSON，以及可选的子进程环境变量映射。映射只保存环境变量名，不保存密钥值；例如 `{"API_KEY":"OPAA_MCP_API_KEY"}` 会把服务进程环境中的 `OPAA_MCP_API_KEY` 传给子进程并命名为 `API_KEY`。OPAA 不经过 shell 启动命令，添加时会启动配置的服务做连接检查。
+MCP 可按 Agent 添加本地标准输入输出服务。先在权限区分别启用「管理 MCP 服务」和「调用 MCP 工具」，然后填写服务名、可执行命令、参数 JSON，以及可选的子进程环境变量映射。映射只保存环境变量名，不保存密钥值；例如 `{"API_KEY":"OPAA_MCP_API_KEY"}` 会把服务进程环境中的 `OPAA_MCP_API_KEY` 传给子进程并命名为 `API_KEY`。OPA 不经过 shell 启动命令，添加时会启动配置的服务做连接检查。
 
-MCP 服务由用户明确选择，按 Agent 保存配置；每次聊天期间只为该 Agent 建立服务会话，工具调用逐次检查 `mcp.call`。只添加信任的服务命令。当前支持本地标准输入输出传输，不包含远程 HTTP MCP、工具审批队列或强制 MCP 子进程沙盒；服务子进程仍以 OPAA 服务账户运行。
+MCP 服务由用户明确选择，按 Agent 保存配置；每次聊天期间只为该 Agent 建立服务会话，工具调用逐次检查 `mcp.call`。只添加信任的服务命令。当前支持本地标准输入输出传输，不包含远程 HTTP MCP、工具审批队列或强制 MCP 子进程沙盒；服务子进程仍以 OPA 服务账户运行。

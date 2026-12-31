@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 构建 OPAA.app 并生成带背景与拖拽安装布局的 macOS DMG 安装包。
+# 构建 OPA.app 并生成带背景与拖拽安装布局的 macOS DMG 安装包。
 # 用法：packaging/macos/build_dmg.sh [输出 DMG 路径]
 # 环境变量：VERSION（默认读取 pyproject.toml）、SKIP_PYINSTALLER=1 复用已有 PyInstaller 产物。
 set -euo pipefail
@@ -7,14 +7,14 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 REPO="$PWD"
 BUILD="$REPO/packaging/macos/build"
-APP="$BUILD/OPAA.app"
+APP="$BUILD/OPA.app"
 ASSETS="$BUILD/assets"
 VERSION="${VERSION:-$(.venv/bin/python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")}"
-OUT_DMG="${1:-$REPO/OPAA-${VERSION}-macOS-arm64.dmg}"
+OUT_DMG="${1:-$REPO/OPA-${VERSION}-macOS-arm64.dmg}"
 STAGING="$BUILD/dmg-staging"
-RW_DMG="$BUILD/opaa-rw.dmg"
+RW_DMG="$BUILD/opa-rw.dmg"
 MOUNT_POINT="$BUILD/dmg-mount"
-VOL_NAME="OPAA 安装器"
+VOL_NAME="OPA 安装器"
 
 echo "==> 版本 $VERSION"
 echo "==> 1/5 生成图标与安装背景"
@@ -41,11 +41,11 @@ else
   echo "==> 2/5 复用已有 PyInstaller 产物"
 fi
 
-echo "==> 3/5 编译 OPAA.app（Swift + WKWebView）"
+echo "==> 3/5 编译 OPA.app（Swift + WKWebView）"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -swift-version 5 packaging/macos/OPAAApp/main.swift \
-  -o "$APP/Contents/MacOS/OPAA" -framework Cocoa -framework WebKit
+  -o "$APP/Contents/MacOS/OPA" -framework Cocoa -framework WebKit
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -53,12 +53,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
-  <key>CFBundleDisplayName</key><string>OPAA</string>
-  <key>CFBundleExecutable</key><string>OPAA</string>
+  <key>CFBundleDisplayName</key><string>OPA</string>
+  <key>CFBundleExecutable</key><string>OPA</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
-  <key>CFBundleIdentifier</key><string>com.opaa.desktop</string>
+  <key>CFBundleIdentifier</key><string>com.opa.desktop</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>OPAA</string>
+  <key>CFBundleName</key><string>OPA</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
@@ -67,7 +67,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSHumanReadableCopyright</key><string>OPAA · OpenPersonalArmAgent</string>
+  <key>NSHumanReadableCopyright</key><string>OPA · 开源个人智能体</string>
   <key>NSAppTransportSecurity</key>
   <dict><key>NSAllowsArbitraryLoads</key><true/></dict>
 </dict>
@@ -81,7 +81,7 @@ cp -R "$BUILD/pyinstaller-dist/opaa-server/." "$APP/Contents/Resources/server/"
 echo "==> 4/5 Ad-hoc 签名并校验"
 codesign --force --deep --sign - "$APP" > /dev/null
 codesign --verify --deep --strict "$APP"
-echo "    OPAA.app 大小：$(du -sh "$APP" | cut -f1)"
+echo "    OPA.app 大小：$(du -sh "$APP" | cut -f1)"
 
 echo "==> 5/5 制作 DMG 并写入 Finder 安装布局"
 # 先卸载同名旧卷，避免挂载名变成 “OPAA 安装器 1” 导致布局写错卷
@@ -90,7 +90,7 @@ for old_volume in /Volumes/"$VOL_NAME"*; do
 done
 rm -rf "$STAGING" "$RW_DMG" "$OUT_DMG"
 mkdir -p "$STAGING/.background"
-cp -R "$APP" "$STAGING/OPAA.app"
+cp -R "$APP" "$STAGING/OPA.app"
 cp "$ASSETS/background.png" "$STAGING/.background/background.png"
 ln -s /Applications "$STAGING/Applications"
 SetFile -a V "$STAGING/.background" || true
@@ -120,7 +120,7 @@ tell application "Finder"
     set icon size of viewOptions to 128
     set text size of viewOptions to 14
     set background picture of viewOptions to file ".background:background.png"
-    set position of item "OPAA.app" of container window to {170, 230}
+    set position of item "OPA.app" of container window to {170, 230}
     set position of item "Applications" of container window to {550, 230}
     update without registering applications
     delay 2

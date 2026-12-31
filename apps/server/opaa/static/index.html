@@ -2,7 +2,8 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>OPAA · Agent 工作台</title>
+<title>OPA · 开源个人智能体</title>
+<link rel="icon" href="/opa-mark.svg" type="image/svg+xml">
 <style>
 :root{
   --bg:#fbfaf7;--rail-bg:#f2f1ec;--sidebar-bg:#f6f5f0;--surface:#ffffff;--surface-soft:#f4f3ee;
@@ -45,6 +46,9 @@ svg{display:block}
 .rail{flex:0 0 64px;width:64px;background:var(--rail-bg);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding:14px 0 12px;z-index:5;gap:6px}
 .rail-logo{width:38px;height:38px;border-radius:50%;padding:3px;margin-bottom:10px;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 35% 30%,#fffaf0,#f1e3c8);box-shadow:0 3px 10px rgba(120,95,45,.14);border:none;cursor:pointer;transition:transform .2s}
 .rail-logo:hover{transform:scale(1.06)}
+.rail-logo img,.msg-avatar img{width:100%;height:100%;object-fit:contain;display:block}
+.rail-logo{background:linear-gradient(145deg,#f2f5ff,#e8e4fb);overflow:hidden}
+.msg-avatar{background:linear-gradient(145deg,#f2f5ff,#e8e4fb)}
 .rail-new{width:40px;height:40px;border-radius:13px;background:var(--surface);border:1px solid var(--line);color:var(--text);display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(30,28,20,.05);margin-bottom:10px;transition:all .16s}
 .rail-new:hover{background:var(--surface);transform:translateY(-1px);box-shadow:0 5px 14px rgba(30,28,20,.09);border-color:#d5d2c7}
 .rail-btn{width:42px;height:42px;border:none;background:transparent;color:var(--muted);border-radius:12px;display:flex;align-items:center;justify-content:center;transition:all .15s;position:relative}
@@ -249,6 +253,34 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
 @keyframes riseIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
 @keyframes spinSlow{to{transform:rotate(360deg)}}
+/* OPA visual system: quiet neutrals, crisp vector identity, no decorative clutter */
+:root{--bg:#fafaf9;--rail-bg:#f3f3f1;--sidebar-bg:#f6f6f4;--surface-soft:#f1f1ee;--soft-pill:#efefec;--soft-hover:#e8e8e4;--bubble-ai:#f0f0ed;--bubble-user:#e7f0fa;--line:#e6e6e2;--composer-border:#deded8;--composer-shadow:0 8px 28px rgba(25,27,30,.055);--shadow-card:none}
+[data-theme="dark"]{--bg:#20211f;--rail-bg:#191a18;--sidebar-bg:#1c1d1b;--surface-soft:#292a27;--soft-pill:#2b2c29;--soft-hover:#343532;--bubble-ai:#2b2c29;--bubble-user:#29465f;--line:#333430;--composer-border:#3b3c37}
+.rail{flex-basis:60px;width:60px;padding-top:16px;border-right-color:transparent}
+.rail-logo{width:38px;height:38px;padding:2px;background:transparent;box-shadow:none;overflow:visible}
+.rail-new{width:38px;height:38px;border-radius:12px;box-shadow:none;background:transparent}
+.rail-new:hover{background:var(--soft-hover);box-shadow:none;border-color:transparent;transform:none}
+.rail-btn{border-radius:10px}
+.sidebar{width:236px;flex-basis:236px;border-right-color:var(--line)}
+.sidebar-inner{width:236px;padding:17px 12px 12px}
+.side-head{padding:2px 6px 16px}.side-title{font-size:14px;letter-spacing:0}
+.agent{border-radius:10px;padding:9px}.agent.active{border-color:transparent}
+.chat-header{height:62px;flex-basis:62px;padding:0 24px;border-bottom:1px solid var(--line)}
+.header-right{gap:0}.state-pill{background:transparent;padding:4px 0;font-size:11.5px}.state-pill.running{background:transparent}
+.agent-sub{margin-top:3px}.conversation{padding-left:34px;padding-right:34px}
+.welcome{padding-top:24px}.orb-wrap{width:82px;height:82px;margin-bottom:26px}.welcome-mark{width:82px;height:82px;display:block}
+.welcome h2{font-size:29px;font-weight:600;letter-spacing:-.035em;margin-bottom:13px}
+.welcome p{font-size:13px;line-height:1.85;max-width:450px;margin-bottom:30px}.welcome p strong{font-weight:500;color:var(--text)}
+.suggestions{width:min(440px,100%);gap:8px}.suggestion{padding:12px 14px;border-radius:14px;background:transparent;box-shadow:none}
+.suggestion:hover{background:var(--surface);box-shadow:none;border-color:#d7d7d1;transform:none}
+.sug-icon{background:var(--surface-soft)!important;color:var(--muted)!important;border-radius:10px}
+.msg-avatar{width:28px;height:28px;flex-basis:28px;background:transparent;box-shadow:none;overflow:visible;margin-top:5px}
+.message.assistant{gap:12px}.reply-text{border-radius:18px}.message.user{border-radius:18px}
+.composer-wrap{max-width:764px;padding-bottom:18px}.composer{border-radius:22px;padding:13px 14px 11px}
+.composer:focus-within{border-color:#c5c5bd;box-shadow:0 10px 34px rgba(25,27,30,.075)}
+.send-btn{background:#26292f;box-shadow:none}.send-btn:hover{background:#111318;transform:none}.send-btn:active{transform:scale(.96)}
+.pill-select{background:transparent}.pill-select:hover{background:var(--soft-pill)}
+.composer-hint{margin-top:10px;font-size:10.5px}.profile-avatar{background:transparent;box-shadow:none}
 @media (max-width:1050px){
   .pill-select select{max-width:112px}
   #providerSelect{max-width:120px}
@@ -259,7 +291,7 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
 <body>
 <div class="app" id="appShell">
   <nav class="rail" aria-label="主导航">
-    <button class="rail-logo" onclick="toggleSidebar()" title="OPAA 工作台"><svg viewBox="0 0 64 64" width="100%" height="100%"><circle cx="32" cy="32" r="29" fill="#f6ead4"/><ellipse cx="32" cy="35" rx="25" ry="23" fill="#fbf3e3"/><ellipse cx="23.5" cy="31" rx="3.1" ry="4.3" fill="#2c2a26"/><ellipse cx="40.5" cy="31" rx="3.1" ry="4.3" fill="#2c2a26"/><path d="M28.5 39.5q3.5 3 7 0" stroke="#2c2a26" stroke-width="2.3" stroke-linecap="round" fill="none"/><circle cx="17.5" cy="37.5" r="3.6" fill="#f4ad9b" opacity=".48"/><circle cx="46.5" cy="37.5" r="3.6" fill="#f4ad9b" opacity=".48"/></svg></button>
+    <button class="rail-logo" onclick="toggleSidebar()" title="OPA · 开源个人智能体"><img src="/opa-mark.svg" alt="OPA"></button>
     <button class="rail-new" onclick="createAgent()" title="新建 Agent">
       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
     </button>
@@ -290,7 +322,7 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-inner">
       <div class="side-head">
-        <div class="side-title">Agents <span class="count-pill" id="workspaceCount">0</span></div>
+        <div class="side-title">智能体 <span class="count-pill" id="workspaceCount">0</span></div>
         <button class="icon-btn" onclick="createAgent()" title="新建 Agent">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
         </button>
@@ -316,27 +348,22 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>
           </button>
           <div class="header-title">
-            <div class="agent-title" id="mainTitle">OPAA</div>
+            <div class="agent-title" id="mainTitle">OPA</div>
             <div class="agent-sub" id="mainSub">你的个人智能体</div>
           </div>
         </div>
         <div class="header-right">
           <span class="state-pill" id="stateTag">就绪</span>
-          <button class="icon-btn" id="headerActivityBtn" onclick="toggleActivity()" title="查看动态与详情" style="width:34px;height:34px;border-radius:50%">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg>
-          </button>
+
         </div>
       </header>
 
       <div class="conversation" id="conversation">
         <div class="conversation-inner">
           <div class="welcome" id="welcome">
-            <div class="orb-wrap">
-              <div class="orb-glow"></div>
-              <div class="orb-ring"></div>
-            </div>
-            <h2>我们该从哪里开始？</h2>
-            <p>告诉我一个目标就好，剩下的交给 OPAA。我会拆解任务、调用工具，并在需要时先征得你的同意。</p>
+            <div class="orb-wrap"><img class="welcome-mark" src="/opa-mark.svg" alt="OPA"></div>
+            <h2>今天想完成什么？</h2>
+            <p><strong>OPA · 开源个人智能体</strong><br>告诉我一个目标，我会拆解并执行；涉及敏感操作时，先征得你的同意。</p>
             <div class="suggestions">
               <button class="suggestion" onclick="fillPrompt('请先查看当前工作区的目录结构，然后给我一份简洁的整理建议。')">
                 <span class="sug-icon" style="background:rgba(43,125,233,.1);color:#2b7de9">
@@ -370,7 +397,7 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
           <button onclick="closePlusMenu();clearConversation()" style="color:var(--danger)"><span style="color:var(--danger)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></span>清空对话记录</button>
         </div>
         <div class="composer">
-          <textarea id="prompt" rows="2" placeholder="给 OPAA 发消息…"></textarea>
+          <textarea id="prompt" rows="2" placeholder="给 OPA 发消息…"></textarea>
           <div class="composer-foot">
             <div class="composer-left">
               <button class="plus-btn" onclick="togglePlusMenu(event)" title="更多操作">
@@ -407,8 +434,8 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
           </button>
         </div>
         <div class="profile-card">
-          <div class="profile-avatar"><svg viewBox="0 0 64 64" width="100%" height="100%"><circle cx="32" cy="32" r="29" fill="#f6ead4"/><ellipse cx="32" cy="35" rx="25" ry="23" fill="#fbf3e3"/><ellipse cx="23.5" cy="31" rx="3.1" ry="4.3" fill="#2c2a26"/><ellipse cx="40.5" cy="31" rx="3.1" ry="4.3" fill="#2c2a26"/><path d="M28.5 39.5q3.5 3 7 0" stroke="#2c2a26" stroke-width="2.3" stroke-linecap="round" fill="none"/><circle cx="17.5" cy="37.5" r="3.6" fill="#f4ad9b" opacity=".48"/><circle cx="46.5" cy="37.5" r="3.6" fill="#f4ad9b" opacity=".48"/></svg></div>
-          <div class="profile-name" id="drawerAgentName">OPAA</div>
+          <div class="profile-avatar"><img src="/opa-mark.svg" alt="OPA" style="width:100%;height:100%;object-fit:contain"></div>
+          <div class="profile-name" id="drawerAgentName">OPA</div>
           <div class="profile-status"><span class="rail-dot"></span>个人智能体 · 随时待命</div>
         </div>
         <div class="drawer-section-title">快捷操作</div>
@@ -499,7 +526,7 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
 
 <script>
 let agents=[],selected=null,providers=[],events=0,mcpServers=[],agentFilter='';
-const MASCOT_SVG=`<svg viewBox="0 0 64 64" width="100%" height="100%"><circle cx="32" cy="32" r="29" fill="#f6ead4"/><ellipse cx="32" cy="35" rx="25" ry="23" fill="#fbf3e3"/><ellipse cx="23.5" cy="31" rx="3.1" ry="4.3" fill="#2c2a26"/><ellipse cx="40.5" cy="31" rx="3.1" ry="4.3" fill="#2c2a26"/><path d="M28.5 39.5q3.5 3 7 0" stroke="#2c2a26" stroke-width="2.3" stroke-linecap="round" fill="none"/><circle cx="17.5" cy="37.5" r="3.6" fill="#f4ad9b" opacity=".48"/><circle cx="46.5" cy="37.5" r="3.6" fill="#f4ad9b" opacity=".48"/></svg>`;
+const MASCOT_SVG=`<img src="/opa-mark.svg" alt="OPA" style="width:100%;height:100%;object-fit:contain">`;
 (function initAppearance(){try{const t=localStorage.getItem('opaa-theme')||'light';document.documentElement.dataset.theme=t;const c=localStorage.getItem('opaa-sidebar');if(c==='0')document.querySelector('#appShell').classList.add('sidebar-collapsed')}catch{}})();
 function toggleTheme(){const next=(document.documentElement.dataset.theme||'light')==='dark'?'light':'dark';document.documentElement.dataset.theme=next;try{localStorage.setItem('opaa-theme',next)}catch{}}
 function toggleSidebar(force){const sh=document.querySelector('#appShell');const collapsed=typeof force==='boolean'?force:!sh.classList.contains('sidebar-collapsed');sh.classList.toggle('sidebar-collapsed',collapsed);try{localStorage.setItem('opaa-sidebar',collapsed?'0':'1')}catch{}}

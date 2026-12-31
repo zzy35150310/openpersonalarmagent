@@ -660,7 +660,19 @@ async def execute_desktop_action(agent_id: str, arguments: dict[str, Any]) -> di
 
 @app.get("/", include_in_schema=False)
 def dashboard() -> FileResponse:
-    return FileResponse(Path(__file__).parent / "static" / "index.html")
+    return FileResponse(
+        Path(__file__).parent / "static" / "index.html",
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0", "Pragma": "no-cache"},
+    )
+
+
+@app.get("/opa-mark.svg", include_in_schema=False)
+def opa_mark() -> FileResponse:
+    return FileResponse(
+        Path(__file__).parent / "static" / "opa-mark.svg",
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/health")

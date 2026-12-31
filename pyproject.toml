@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "openpersonalarmagent"
 version = "0.1.0"
-description = "OpenPersonalArmAgent MVP control plane"
+description = "OPA · 开源个人智能体"
 requires-python = ">=3.12"
 dependencies = ["fastapi>=0.115,<1", "uvicorn[standard]>=0.34,<1", "httpx>=0.28,<1", "pydantic-settings>=2.7,<3"]
 
@@ -22,5 +22,5 @@ include = ["apps*", "core*", "packages*", "runtime*"]
 exclude = ["tests*", "work*", "outputs*"]
 
 [tool.setuptools.package-data]
-"apps.server.opaa" = ["static/*.html"]
+"apps.server.opaa" = ["static/*"]
 "core.agent" = ["builtin_skills/*/skill.json", "builtin_skills/*/SKILL.md"]
