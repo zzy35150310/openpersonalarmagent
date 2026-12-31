@@ -153,3 +153,70 @@ def test_chat_stream_accumulator_merges_text_and_split_tool_calls():
     message = accumulator.message()
     assert message["content"] == "你好"
     assert message["tool_calls"] == [{"id": "c1", "type": "function", "function": {"name": "workspace_read", "arguments": "{\"path\":\"a.txt\"}"}}]
+
+
+def test_memories_crud_and_prompt_injection(tmp_path, monkeypatch):
+    _patch_root(monkeypatch, tmp_path)
+    captured = []
+
+    class MemoryFakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def post(self, _url, **kwargs):
+            captured.append(kwargs["json"])
+            return _FakeResponse({"choices": [{"message": {"role": "assistant", "content": "记住了"}}]})
+
+    monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", MemoryFakeClient)
+    with TestClient(app) as client:
+        agent = client.post("/api/agents", json={"name": "memory-agent"}).json()
+        created = client.post(f"/api/agents/{agent['id']}/memories", json={"content": "用户偏好中文回复"}).json()
+        assert created["content"] == "用户偏好中文回复"
+        assert [item["id"] for item in client.get(f"/api/agents/{agent['id']}/memories").json()] == [created["id"]]
+        provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "k", "model": "m", "capabilities": ["chat"]}).json()
+        client.post(f"/api/agents/{agent['id']}/lifecycle/start")
+        reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "你好", "provider_id": provider["provider_id"]})
+        assert reply.status_code == 200
+        assert "用户偏好中文回复" in captured[0]["messages"][0]["content"]
+        assert client.delete(f"/api/agents/{agent['id']}/memories/{created['id']}").status_code == 200
+        assert client.get(f"/api/agents/{agent['id']}/memories").json() == []
+        assert client.delete(f"/api/agents/{agent['id']}/memories/{created['id']}").status_code == 404
+
+
+def test_memory_save_tool_call_persists_memory(tmp_path, monkeypatch):
+    _patch_root(monkeypatch, tmp_path)
+    calls = []
+
+    class SaveMemoryFakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def post(self, _url, **kwargs):
+            calls.append(kwargs["json"])
+            if len(calls) == 1:
+                return _FakeResponse({"choices": [{"message": {"role": "assistant", "content": None, "tool_calls": [{"id": "mem-1", "type": "function", "function": {"name": "memory_save", "arguments": json.dumps({"content": "项目代号是 OPAA"})}}]}}]})
+            return _FakeResponse({"choices": [{"message": {"role": "assistant", "content": "已记住项目代号。"}}]})
+
+    monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", SaveMemoryFakeClient)
+    with TestClient(app) as client:
+        agent = client.post("/api/agents", json={"name": "memory-tool-agent"}).json()
+        provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "k", "model": "m", "capabilities": ["chat", "tool_calls"]}).json()
+        client.post(f"/api/agents/{agent['id']}/lifecycle/start")
+        reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "请记住项目代号是 OPAA", "provider_id": provider["provider_id"]})
+        assert reply.status_code == 200
+        assert reply.json()["content"] == "已记住项目代号。"
+        memories = client.get(f"/api/agents/{agent['id']}/memories").json()
+        assert [item["content"] for item in memories] == ["项目代号是 OPAA"]
+        assert any(message["role"] == "tool" for message in calls[1]["messages"])

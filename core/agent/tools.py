@@ -37,6 +37,14 @@ TOOL_DEFINITIONS = [
     {
         "type": "function",
         "function": {
+            "name": "memory_save",
+            "description": "把用户明确要求记住的长期偏好或项目事实保存到该 Agent 的长期记忆。",
+            "parameters": {"type": "object", "properties": {"content": {"type": "string", "description": "要保存的简洁记忆内容"}}, "required": ["content"], "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "local_desktop",
             "description": "在用户明确授权的 Local Node 上查看屏幕并操作本机界面：点击、输入、单键、组合键、滚动和拖拽。截图需要 desktop.view，其余操作需要 desktop.control。",
             "parameters": {
