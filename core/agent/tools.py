@@ -65,6 +65,27 @@ TOOL_DEFINITIONS = [
 ]
 
 
+GITHUB_TOOL_DEFINITION = {
+    "type": "function",
+    "function": {
+        "name": "github",
+        "description": "操作已绑定的 GitHub：仓库信息、Issue、仓库列表，以及 GitHub Codespaces 免费云电脑（列出/创建/启动/停止）。省略 repo 使用默认仓库。",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["repo_info", "list_issues", "create_issue", "list_repos", "list_codespaces", "create_codespace", "start_codespace", "stop_codespace"]},
+                "repo": {"type": "string", "description": "owner/repo，省略用默认仓库"},
+                "title": {"type": "string", "description": "Issue 标题"},
+                "body": {"type": "string", "description": "Issue 正文"},
+                "name": {"type": "string", "description": "Codespace 名称"},
+            },
+            "required": ["action"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
 class ToolExecutor:
     def __init__(self, workspace: Path, permission_check: Callable[[str], None], before_mutation: Callable[[], str] | None = None) -> None:
         self.workspace = workspace.resolve()

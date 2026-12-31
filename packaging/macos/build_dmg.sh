@@ -29,6 +29,8 @@ if [[ "${SKIP_PYINSTALLER:-0}" != "1" ]]; then
     --paths "$REPO" \
     --add-data "$REPO/apps/server/opaa/static:apps/server/opaa/static" \
     --add-data "$REPO/core/agent/builtin_skills:core/agent/builtin_skills" \
+    --add-data "$REPO/runtime/cloud:runtime/cloud" \
+    --add-data "$REPO/runtime/channels:runtime/channels" \
     --collect-submodules uvicorn \
     --hidden-import runtime.nodes.connector \
     --hidden-import pyautogui --hidden-import pyscreeze --hidden-import pytweening \

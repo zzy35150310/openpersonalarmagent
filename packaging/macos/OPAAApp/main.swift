@@ -169,7 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     }
 
     func loadDashboard() {
-        guard let url = URL(string: "http://127.0.0.1:\(serverPort)/?ui=opa-2026.12.31-b") else { return }
+        guard let url = URL(string: "http://127.0.0.1:\(serverPort)/?ui=opa-2027.01.01-d") else { return }
         window.title = "OPA · 开源个人智能体"
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData

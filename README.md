@@ -4,6 +4,15 @@ Open Personal Agent. One Agent. Every Device. Your Own Intelligence.
 
 OPA 是面向个人使用的开源智能体运行与管理环境。本仓库从可运行的控制面 MVP 起步，逐步接入模型、受控执行节点和桌面/Web 客户端。
 
+
+## 功能亮点
+
+- **GitHub 绑定**：设置 → 插件里粘贴 GitHub Token 后，可查看仓库/Issue、创建 Issue，并管理 GitHub Codespaces 免费云电脑。
+- **内置插件**：GitHub、Computer Use（本机桌面操作）、Pi 提示词优化，默认启用，可停用不可卸载。
+- **AGENTS.md**：设置 → AGENTS.md 可直接编辑全局指令；每个 Agent 工作区中的 AGENTS.md 只对该 Agent 生效。
+- **外观配色**：设置 → 外观与配色，支持跟随系统、白底黑字、黑底白字、紫黑、蓝黑、绿黑、暖纸和自定义颜色。
+- **多端安装包**：GitHub Releases 提供 macOS DMG、Windows ZIP（含 .exe 启动器）与 Android APK。
+
 ## 当前状态
 
 当前切片提供 FastAPI 控制面、Agent 生命周期 API、OpenAI-compatible 模型适配器（含 SSE 流式输出）、显式工作区授权、文件变更记录与检查点、节点登记协议和 WebSocket 事件流。模型服务配置保存在 `state/providers.json`（文件权限 `0600`，不写入数据库或普通日志），服务重启后自动恢复，API 列表不回显 API Key。对话记录按 Agent 持久化，工作台刷新后可恢复历史消息并支持「新对话」清空。长期记忆按 Agent 保存在 SQLite `memories` 表，可在工作台增删，并在每次对话时注入系统提示词；内置 `memory_save` 工具允许模型按用户要求主动记录。Docker 沙盒适配器会检测 daemon；Docker 不可用时返回明确错误。

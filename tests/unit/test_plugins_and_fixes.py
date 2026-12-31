@@ -89,7 +89,8 @@ def test_install_opa_plugin_auto_enables_skill_and_injects_instructions(tmp_path
         assert any(skill["id"] == "trip-planner" and skill["enabled"] for skill in skills)
 
         listed = client.get(f"/api/plugins?agent_id={agent['id']}").json()
-        assert listed[0]["name"] == "旅行规划插件"
+        assert any(item["name"] == "旅行规划插件" for item in listed)
+        assert [item["id"] for item in listed if item.get("builtin")] == ["builtin-github", "builtin-computer-use", "builtin-pi"]
 
         exported = client.get(f"/api/plugins/{data['id']}/export")
         assert exported.status_code == 200
@@ -150,7 +151,8 @@ def test_install_rejects_js_only_dsh_and_traversal(tmp_path, monkeypatch):
         traversal = client.post("/api/plugins/install", json={"url": "https://example.com/bad.zip"})
         assert traversal.status_code == 422
         assert "越界" in traversal.json()["detail"]
-        assert client.get("/api/plugins").json() == []
+        assert [item for item in client.get("/api/plugins").json() if not item.get("builtin")] == []
+        assert all(item.get("builtin") for item in client.get("/api/plugins").json())
 
 
 def test_plugin_url_normalization():
