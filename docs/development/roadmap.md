@@ -2,6 +2,9 @@
 
 ## 已实现（当前迭代）
 
+- 0.1.3：Agent 运行/轮次事件、带调用 ID 的工具事件、按完整回合裁剪长历史；空模型回复不再重复落库。
+- 0.1.3：SSH 云电脑一键部署升级为暂存校验后切换，单实例 supervisor/worker、崩溃重启、双心跳、cron 开机与定时自愈、实时健康检查和断开清理。
+- 0.1.3：云端支持 SOUL.md / USER.md / MEMORY.md 与最近 6 轮邮件对话；保留危险命令拦截、工作区附件边界和超时。
 - Agent 对话历史持久化到本地 SQLite，可通过 `GET /api/agents/{id}/messages` 读取并支持清空（「新对话」）。
 - 工作台刷新后恢复当前 Agent 的对话历史；WebSocket 实时推送模型流式文本增量（`agent.delta`）与工具调用状态。
 - 模型 Provider 配置持久化到 `state/providers.json`（`0600`），服务重启后自动恢复；列表不返回 API Key，支持删除。
@@ -43,4 +46,4 @@ Multi-Agent、能力图谱、技能与插件市场、开发者 SDK 和评估系�
 
 ## 当前阻塞
 
-Docker daemon 未启动，因此终端沙盒命令（`sandbox_command`）仍不可用；启动 Docker 后 Local Node 心跳会自动上报 `sandbox.command` 能力。控制面本地开发暂用 SQLite，尚无用户认证与多租户隔离。模型目录默认值会随 Provider 官方发布调整；用户仍可编辑 API 地址和模型名称。审批队列（`WaitingApproval` 的实际审批流程）、流式 responses 格式、跨设备工作区同步尚未实现。MCP stdio 子进程没有强制沙盒，配置只适用于信任的本地服务；配对码与用户认证/API 授权尚需生产级身份层保护，因此配对 API 只能在可信的本地或受保护环境使用。
+Docker daemon 未启动时优先使用已授权的本机工作区执行；需要强隔离时应由用户启动 Docker。控制面本地开发暂用 SQLite，尚无用户认证与多租户隔离。模型目录默认值会随 Provider 官方发布调整；用户仍可编辑 API 地址和模型名称。跨设备工作区同步、Reviewer 子 Agent 与可恢复长任务 DAG 尚未实现。MCP stdio 子进程没有强制沙盒，配置只适用于信任的本地服务；配对码与用户认证/API 授权尚需生产级身份层保护，因此配对 API 只能在可信的本地或受保护环境使用。

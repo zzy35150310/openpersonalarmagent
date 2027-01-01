@@ -220,3 +220,31 @@ def test_memory_save_tool_call_persists_memory(tmp_path, monkeypatch):
         memories = client.get(f"/api/agents/{agent['id']}/memories").json()
         assert [item["content"] for item in memories] == ["项目代号是 OPAA"]
         assert any(message["role"] == "tool" for message in calls[1]["messages"])
+
+
+def test_empty_model_reply_is_saved_only_once(tmp_path, monkeypatch):
+    _patch_root(monkeypatch, tmp_path)
+
+    class EmptyFakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_):
+            return None
+
+        async def post(self, _url, **_kwargs):
+            return _FakeResponse({"choices": [{"message": {"role": "assistant", "content": ""}}]})
+
+    monkeypatch.setattr("apps.server.opaa.main.httpx.AsyncClient", EmptyFakeClient)
+    with TestClient(app) as client:
+        agent = client.post("/api/agents", json={"name": "empty-reply-agent"}).json()
+        provider = client.post("/api/providers", json={"preset_id": "custom", "endpoint": "https://models.example/v1", "api_key": "k", "model": "m", "capabilities": ["chat"]}).json()
+        client.post(f"/api/agents/{agent['id']}/lifecycle/start")
+        reply = client.post(f"/api/agents/{agent['id']}/chat", json={"message": "你好", "provider_id": provider["provider_id"]})
+        assert reply.status_code == 200 and "空内容" in reply.json()["content"]
+        messages = client.get(f"/api/agents/{agent['id']}/messages").json()
+        assert [message["role"] for message in messages] == ["user", "assistant"]
+        assert messages[-1]["content"] == reply.json()["content"]

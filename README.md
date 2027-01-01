@@ -9,6 +9,7 @@ Open Personal Agent 是面向个人使用的开源智能体运行与管理环境
 
 ## 功能亮点
 
+- **一键部署云电脑**：首次启动或「电脑与文件 → 云服务器 SSH」只需服务器地址、SSH 用户名和密码；自动上传、语法校验、切换版本并启动云端 OPA。支持单实例锁、崩溃自动重启、双心跳、真实健康检查；服务器提供 cron 时还会安装开机恢复与每两分钟自愈，断开时自动清理。
 - **GitHub 绑定**：设置 → 插件里粘贴 GitHub Token 后，可查看仓库/Issue、创建 Issue，并管理 GitHub Codespaces 免费云电脑。
 - **内置插件**：GitHub、Computer Use（本机桌面操作）、Pi 提示词优化，默认启用，可停用不可卸载。
 - **AGENTS.md**：设置 → AGENTS.md 可直接编辑全局指令；每个 Agent 工作区中的 AGENTS.md 只对该 Agent 生效。
@@ -18,7 +19,7 @@ Open Personal Agent 是面向个人使用的开源智能体运行与管理环境
 
 ## 当前状态
 
-当前切片提供 FastAPI 控制面、Agent 生命周期 API、OpenAI-compatible 模型适配器（含 SSE 流式输出）、显式工作区授权、文件变更记录与检查点、节点登记协议和 WebSocket 事件流。文件工具支持目录列表、分段读取、精确局部编辑和完整覆盖；命令优先使用 Docker，Docker 不可用时会在已经授权的本机工作区执行。桌面工具支持无视觉读屏、按控件文字点击、中文输入、打开应用、逻辑坐标截图与鼠标键盘操作；吉祥物只随真实任务状态变化。模型服务配置保存在 `state/providers.json`（文件权限 `0600`，不写入数据库或普通日志），服务重启后自动恢复，API 列表不回显 API Key。对话记录按 Agent 持久化，工作台刷新后可恢复历史消息并支持「新对话」清空。长期记忆按 Agent 保存在 SQLite `memories` 表，可在工作台增删，并在每次对话时注入系统提示词；内置 `memory_save` 工具允许模型按用户要求主动记录。
+当前切片提供 FastAPI 控制面、Agent 生命周期 API、OpenAI-compatible 模型适配器（含 SSE 流式输出）、显式工作区授权、文件变更记录与检查点、节点登记协议和 WebSocket 事件流。新增 `agent.run_started / agent.turn_started / agent.turn_finished / agent.run_finished` 运行事件与带调用 ID 的工具事件；模型请求会按完整回合裁剪旧历史，保留系统指令、当前任务和工具调用链，避免对话越长越慢。文件工具支持目录列表、分段读取、精确局部编辑和完整覆盖；命令优先使用 Docker，Docker 不可用时会在已经授权的本机工作区执行。桌面工具支持无视觉读屏、按控件文字点击、中文输入、打开应用、逻辑坐标截图与鼠标键盘操作；吉祥物只随真实任务状态变化。模型服务配置保存在 `state/providers.json`（文件权限 `0600`，不写入数据库或普通日志），服务重启后自动恢复，API 列表不回显 API Key。对话记录按 Agent 持久化，工作台刷新后可恢复历史消息并支持「新对话」清空。长期记忆按 Agent 保存在 SQLite `memories` 表，可在工作台增删，并在每次对话时注入系统提示词；内置 `memory_save` 工具允许模型按用户要求主动记录。
 
 ## 本地启动
 
@@ -38,10 +39,20 @@ API 文档：`http://127.0.0.1:8000/docs`
 `packaging/macos/build_dmg.sh` 会生成独立的 `Open Personal Agent.app`（常用名 Open-Pagent，Swift + WKWebView 壳应用，内置 PyInstaller 打包的控制面服务与 `node` 子命令）并制作 DMG 安装包：安装窗口带背景图与使用提示，App 与 `Applications` 快捷方式按固定位置排布，卷和 App 均带图标。
 
 ```bash
-packaging/macos/build_dmg.sh "$HOME/Desktop/Open-Pagent-0.1.2-macOS-arm64.dmg"
+packaging/macos/build_dmg.sh "$HOME/Desktop/Open-Pagent-0.1.3-macOS-arm64.dmg"
 ```
 
 打开 DMG 后将 `Open Personal Agent.app` 拖入 `Applications` 即可。双击启动后 App 会自动拉起内置服务（默认 `http://127.0.0.1:8000`，端口占用时顺延到 8001 等）并在窗口内打开工作台，退出 App 时自动结束内置服务。应用数据保存在 `~/Library/Application Support/OPAA`，服务日志位于 `~/Library/Logs/OPAA/server.log`。安装包为 ad-hoc 签名，若首次打开提示无法验证开发者，请在 `Open Personal Agent` 上点右键 → 打开。菜单「工具」→「显示本地节点命令」可查看用内置二进制启用本地节点（桌面截图/控制）的方法。
+
+## 云服务器一键部署
+
+只填 **服务器地址、SSH 用户名、密码**，端口和远程目录收在高级选项中。连接成功后会自动部署纯标准库云端运行时，不要求 Docker、pip 或 sudo。云端配置（含邮箱授权码与在线模型 Key）以 `0600` 保存；本机 Ollama 等局域网模型不会被误同步到云服务器。
+
+部署使用暂存目录完成解压和语法检查后再切换 `runtime`，保留云端的 `state/`、`workspace/`、人格文件和历史。`supervisor.py` 负责 worker 崩溃重启、指数退避和优雅停止；worker 与 supervisor 都有单实例文件锁，避免 cron 和手动启动造成重复执行。支持 cron 的服务器会安装 `@reboot` 与每两分钟一次的健康拉起；不支持 cron 时仍保留进程级自动重启，并在界面明确标注。
+
+「电脑与文件 → 检查真实心跳」通过 SSH 重新读取 `worker.status.json` 与 `state/supervisor.status.json`，显示在线状态、心跳、累计处理数和自动恢复次数，不把本机缓存当成云端在线证据。断开云服务器时会停止两类进程并清理 OPA 的 cron 项，不会删除用户其他 cron 配置。
+
+云端可通过 `SOUL.md`（人格与回复风格）、`USER.md`（用户画像）、`MEMORY.md`（长期记忆）保持个性化；最近 6 轮邮件对话保存在 `state/history.jsonl` 并带入下一轮。附件仍只写入云端工作区 `inbox/`，危险命令拦截和 45 秒超时继续生效。
 
 ## Cloud/Local Node
 

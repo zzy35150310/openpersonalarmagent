@@ -22,6 +22,7 @@ from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconne
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from core.agent.tools import GITHUB_TOOL_DEFINITION, TOOL_DEFINITIONS, ToolExecutor
+from core.agent.context import prepare_model_messages
 from core.agent.skills import Skill, discover_skills, dump_skill_markdown, skill_prompt
 from core.agent import builtin_plugins as builtin_plugin_lib
 from core.agent import plugins as plugin_lib
@@ -1097,6 +1098,41 @@ async def local_desktop_screenshot(agent_id: str) -> dict[str, Any]:
 @app.get("/api/cloud/status")
 def cloud_status() -> dict[str, Any]:
     return cloud_lib.public_status(cloud_lib.load_config(cloud_config_path()))
+
+
+@app.post("/api/cloud/health")
+async def cloud_health() -> dict[str, Any]:
+    """按需通过 SSH 读取真实心跳；失败时保留部署信息并明确报告离线。"""
+    config = cloud_lib.load_config(cloud_config_path())
+    if not config or not config.get("connected"):
+        raise HTTPException(400, "还没有连接云服务器")
+    try:
+        live = await asyncio.to_thread(cloud_deploy_lib.fetch_worker_status, config, ROOT / "state")
+        deploy = dict(config.get("deploy") or {})
+        deploy.update({
+            "deployed": True,
+            "worker_running": live["worker_running"],
+            "worker_pid": live["worker_pid"],
+            "supervisor_pid": live["supervisor_pid"],
+            "supervisor_running": live["supervisor_running"],
+            "last_heartbeat": live["last_heartbeat"],
+            "processed_total": live["processed_total"],
+            "restart_count": live["restart_count"],
+            "health_checked_at": now(),
+            "health_error": live["last_error"],
+        })
+        worker_status = live.get("status") or {}
+        deploy["worker_message"] = worker_status.get("message") or deploy.get("worker_message") or ""
+        deploy["email_configured"] = bool(worker_status.get("email_configured"))
+        config["deploy"] = deploy
+        cloud_lib.save_config(cloud_config_path(), config)
+        await emit(None, "cloud.health", {"running": live["worker_running"], "supervisor_running": live["supervisor_running"]})
+    except Exception as exc:
+        deploy = dict(config.get("deploy") or {})
+        deploy.update({"health_checked_at": now(), "health_error": str(exc)[:300], "worker_running": False, "supervisor_running": False})
+        config["deploy"] = deploy
+        cloud_lib.save_config(cloud_config_path(), config)
+    return cloud_lib.public_status(config)
 
 
 @app.post("/api/cloud/connect")
@@ -2222,6 +2258,7 @@ async def chat(agent_id: str, body: ChatRequest) -> dict[str, Any]:
 
 
 async def _run_chat(agent_id: str, body: ChatRequest, config: ProviderConfig, previous_state: str) -> dict[str, Any]:
+    run_id = uuid.uuid4().hex[:12]
     if previous_state != "Running":
         with connect() as db:
             db.execute("UPDATE agents SET state='Running' WHERE id=?", (agent_id,))
@@ -2280,7 +2317,10 @@ async def _run_chat(agent_id: str, body: ChatRequest, config: ProviderConfig, pr
     user_text = body.message.strip()
     save_message(agent_id, "user", user_text)
     messages.append({"role": "user", "content": user_text})
-    await emit(agent_id, "agent.message_received", {"model": config.model})
+    messages, context_stats = prepare_model_messages(messages)
+    await emit(agent_id, "agent.context_prepared", context_stats, persist=False)
+    await emit(agent_id, "agent.run_started", {"run_id": run_id, "model": config.model})
+    await emit(agent_id, "agent.message_received", {"model": config.model, "run_id": run_id})
     use_tools = "tool_calls" in config.capabilities
     tool_definitions = list(TOOL_DEFINITIONS)
     if github_lib.load_config(github_config_path()) and agent_plugin_enabled(agent_id, "builtin-github"):
@@ -2338,27 +2378,32 @@ async def _run_chat(agent_id: str, body: ChatRequest, config: ProviderConfig, pr
                 await emit(agent_id, "agent.delta", {"text": text}, persist=False)
 
             for round_index in range(MAX_TOOL_ROUNDS):
+                await emit(agent_id, "agent.turn_started", {"run_id": run_id, "turn": round_index + 1}, persist=False)
                 model_message = await request_model_completion(client, config, messages, tool_definitions, use_tools, on_delta)
+                await emit(agent_id, "agent.turn_finished", {"run_id": run_id, "turn": round_index + 1, "tool_call_count": len(model_message.get("tool_calls") or [])}, persist=False)
                 tool_calls = model_message.get("tool_calls") or []
                 content = model_message.get("content")
                 assistant_record: dict[str, Any] = {"role": "assistant", "content": content if content is not None else ""}
                 if tool_calls:
                     assistant_record["tool_calls"] = tool_calls
                 messages.append(assistant_record)
-                save_message(agent_id, "assistant", content, {"tool_calls": tool_calls} if tool_calls else {})
                 if not tool_calls:
                     answer = (content or "").strip()
                     if not answer:
                         answer = "（模型返回了空内容。可能是该模型的设置不匹配，或它没有生成文字；可以再发一次，或在设置里调整模型能力。）"
-                        save_message(agent_id, "assistant", answer)
-                    await emit(agent_id, "agent.response", {"model": config.model})
-                    return {"model": config.model, "content": answer}
+                        assistant_record["content"] = answer
+                        messages[-1] = assistant_record
+                    save_message(agent_id, "assistant", answer, {"run_id": run_id})
+                    await emit(agent_id, "agent.response", {"model": config.model, "run_id": run_id})
+                    await emit(agent_id, "agent.run_finished", {"run_id": run_id, "turns": round_index + 1})
+                    return {"model": config.model, "content": answer, "run_id": run_id}
+                save_message(agent_id, "assistant", content, {"tool_calls": tool_calls, "run_id": run_id, "turn": round_index + 1})
                 for call in tool_calls:
                     call_id = call.get("id", str(uuid.uuid4()))
                     function = call.get("function") or {}
                     tool_name = function.get("name", "")
                     arguments: dict[str, Any] = {}
-                    await emit(agent_id, "tool.started", {"name": tool_name})
+                    await emit(agent_id, "tool.started", {"name": tool_name, "call_id": call_id, "run_id": run_id})
                     try:
                         raw_arguments = function.get("arguments") or "{}"
                         if isinstance(raw_arguments, dict):
@@ -2484,8 +2529,8 @@ async def _run_chat(agent_id: str, body: ChatRequest, config: ProviderConfig, pr
                     messages.append({"role": "tool", "tool_call_id": call_id, "content": model_tool_result})
                     if send_screenshot:
                         messages.append({"role": "user", "content": [{"type": "text", "text": f"请分析刚才请求查看的本机屏幕截图，尺寸 {result_data.get('width')}×{result_data.get('height')}。"}, screenshot_part]})
-                    save_message(agent_id, "tool", tool_result[:200000], {"tool_call_id": call_id})
-                    await emit(agent_id, "tool.finished", {"name": tool_name, "error": result_data.get("error")})
+                    save_message(agent_id, "tool", tool_result[:200000], {"tool_call_id": call_id, "run_id": run_id})
+                    await emit(agent_id, "tool.finished", {"name": tool_name, "call_id": call_id, "run_id": run_id, "error": result_data.get("error")})
                     if result_data.get("checkpoint_id"):
                         checkpoint_kind = "workspace.node_checkpoint_created" if result_data.get("task_id") else "workspace.checkpoint_created"
                         await emit(agent_id, checkpoint_kind, {"checkpoint_id": result_data["checkpoint_id"], "task_id": result_data.get("task_id"), "reason": "before_tool_mutation"})
@@ -2499,9 +2544,10 @@ async def _run_chat(agent_id: str, body: ChatRequest, config: ProviderConfig, pr
             final_text = (final_message.get("content") or "").strip()
             if not final_text:
                 final_text = f"（工具调用已达到 {MAX_TOOL_ROUNDS} 轮上限，已停止继续调用工具。可以把任务拆小一点再让我继续。）"
-            save_message(agent_id, "assistant", final_text)
-            await emit(agent_id, "agent.response", {"model": config.model})
-            return {"model": config.model, "content": final_text}
+            save_message(agent_id, "assistant", final_text, {"run_id": run_id})
+            await emit(agent_id, "agent.response", {"model": config.model, "run_id": run_id})
+            await emit(agent_id, "agent.run_finished", {"run_id": run_id, "turns": MAX_TOOL_ROUNDS, "limit_reached": True})
+            return {"model": config.model, "content": final_text, "run_id": run_id}
     except HTTPException:
         raise
     except httpx.HTTPError as exc:

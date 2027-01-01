@@ -608,7 +608,7 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
         <p class="settings-desc" style="margin-top:12px">直接从这台电脑用 SSH 连接云服务器，不需要 Docker 或公网访问本机。连接后会自动部署 OPA 云端守护进程。</p>
         <div class="setting-row"><span>云服务器状态</span><b id="cloudSettingsStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">检查中…</b></div>
         <div class="setting-row"><span>云端 OPA 部署</span><b id="cloudDeployStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">未部署</b></div>
-        <div class="setting-actions"><button onclick="openCloudModal()">连接 / 修改云服务器</button><button onclick="syncCloudDeploy()">立即同步到云端</button><button class="quiet danger" onclick="disconnectCloud()">断开云服务器</button></div>
+        <div class="setting-actions"><button onclick="openCloudModal()">连接 / 修改云服务器</button><button class="primary" onclick="syncCloudDeploy()">一键部署 / 更新云端</button><button onclick="checkCloudHealth()">检查真实心跳</button><button class="quiet danger" onclick="disconnectCloud()">断开云服务器</button></div>
       </details>
       <details style="margin-top:20px">
         <summary style="cursor:pointer;font-weight:600">高级：配对其他执行节点</summary>
@@ -1104,11 +1104,23 @@ function updateCloudUI(info){
   if(statusBox)statusBox.textContent=cloudStatus.configured?(on?`${cloudStatus.message}${cloudStatus.os?' · '+cloudStatus.os:''}`:(cloudStatus.message||'连接失败')):'未连接';
   if(deployBox){
     if(!on)deployBox.textContent='未部署（云电脑未连接）';
-    else if(dep.deployed)deployBox.textContent=(dep.worker_running===false?'已上传，但云端进程未运行':'云端 OPA 常驻运行中')+(dep.worker_pid?' · PID '+dep.worker_pid:'')+(dep.deployed_at?' · '+new Date(dep.deployed_at).toLocaleString():'');
-    else deployBox.textContent='部署失败'+(dep.message?'：'+dep.message:'');
+    else if(dep.deployed){
+      const parts=[dep.worker_running===false?'云端进程离线':'云端 OPA 常驻运行中'];
+      if(dep.auto_restart)parts.push('崩溃自动拉起');
+      if(dep.keepalive_installed)parts.push('开机/定时自愈');
+      if(dep.last_heartbeat)parts.push('心跳 '+new Date(dep.last_heartbeat).toLocaleTimeString());
+      if(Number(dep.processed_total)>0)parts.push('已处理 '+dep.processed_total+' 条');
+      if(Number(dep.restart_count)>0)parts.push('自动恢复 '+dep.restart_count+' 次');
+      deployBox.textContent=parts.join(' · ');
+      deployBox.title=(dep.worker_message||'')+(dep.health_error?'\n'+dep.health_error:'');
+    }else deployBox.textContent='部署失败'+(dep.message?'：'+dep.message:'');
   }
 }
 async function refreshCloudStatus(){try{const info=await api('/api/cloud/status');updateCloudUI(info);return info}catch(e){return cloudStatus}}
+async function checkCloudHealth(){
+  const box=document.querySelector('#cloudDeployStatus');if(box)box.textContent='正在通过 SSH 检查云端真实心跳…';
+  try{const info=await api('/api/cloud/health',{method:'POST'});updateCloudUI(info);const d=info.deploy||{};toast(d.health_error?'云端状态已更新：'+d.health_error:(d.worker_running?'云端 OPA 在线，自动恢复正常':'云端进程离线，请点「一键部署 / 更新云端」恢复'),4200);return info}catch(e){toast(e.message,4200);if(box)box.textContent='健康检查失败：'+e.message;return null}
+}
 async function syncCloudDeploy(){
   if(!cloudStatus.configured)return toast('请先连接云服务器');
   const box=document.querySelector('#cloudDeployStatus');if(box)box.textContent='正在同步并重启云端 OPA…';
@@ -1130,7 +1142,7 @@ function showCloudForm(){
   const step=document.querySelector('#cloudFormStep');step.style.display='block';
   document.querySelector('#cloudPass').value='';
   document.querySelector('#cloudError').textContent='';
-  const btn=document.querySelector('#cloudConnectBtn');btn.disabled=false;btn.textContent='连接云服务器';
+  const btn=document.querySelector('#cloudConnectBtn');btn.disabled=false;btn.textContent='一键连接并部署';
   document.querySelector('#cloudSkipBtn').textContent=cloudFirstRun?'暂不绑定，先用本机模式':'取消';
   document.querySelector('#cloudFormTitle').textContent=cloudFirstRun?'连接云服务器（绑定云电脑）':'连接你的云服务器';
   document.querySelector('#cloudModalLead').textContent=cloudFirstRun?'只需要填服务器地址、SSH 用户名和密码；连上后会自动部署 OPA 到云端，电脑关机也能通过手机邮件指挥云端。': '填服务器地址、SSH 用户名和密码即可；连接后会自动在云端部署 OPA 守护进程。密码只保存在本机状态文件（权限 600）。';
@@ -1159,7 +1171,7 @@ async function connectCloudForm(){
     else toast(`云服务器已连接，但云端 OPA 部署失败：${dep.message||'未知原因'}。可在 设置 → 执行节点 点「立即同步到云端」重试`,6000);
     refreshPlugins&&null;
   }catch(e){err.textContent=e.message||'连接失败';toast(e.message||'连接失败',4200)}
-  finally{btn.disabled=false;btn.textContent='连接云服务器'}
+  finally{btn.disabled=false;btn.textContent='一键连接并部署'}
 }
 async function disconnectCloud(){
   if(!cloudStatus.configured)return toast('当前没有连接云服务器');
@@ -1438,7 +1450,7 @@ ws.onclose=()=>setTimeout(()=>location.reload(),4000);
           <div class="cloud-row" style="margin-top:8px"><input id="cloudPort" placeholder="端口" value="22" inputmode="numeric" style="width:92px;flex:none"><input id="cloudDir" placeholder="远程目录，默认 ~/opa-cloud" autocomplete="off"></div>
         </details>
         <div class="cloud-error" id="cloudError"></div>
-        <button class="primary cloud-connect-btn" id="cloudConnectBtn" onclick="connectCloudForm()">连接云服务器</button>
+        <button class="primary cloud-connect-btn" id="cloudConnectBtn" onclick="connectCloudForm()">一键连接并部署</button>
         <button class="quiet cloud-skip-btn" id="cloudSkipBtn" onclick="skipCloudOnboard()">暂不绑定，先用本机模式</button>
         <button class="quiet cloud-skip-btn" onclick="openEmailFromCloud()">配置手机远程邮箱</button>
       </div>

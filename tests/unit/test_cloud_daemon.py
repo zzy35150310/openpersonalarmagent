@@ -88,3 +88,19 @@ def test_missing_model_returns_clear_error(tmp_path):
         raise AssertionError("should fail")
     except RuntimeError as exc:
         assert "在线模型" in str(exc)
+
+
+def test_cloud_persona_and_recent_history_survive_between_instructions(tmp_path, monkeypatch):
+    (tmp_path / "SOUL.md").write_text("回复简洁，自称 OPA。", encoding="utf-8")
+    (tmp_path / "USER.md").write_text("用户偏好中文。", encoding="utf-8")
+    captured = []
+    monkeypatch.setattr(daemon, "call_model", lambda model_cfg, messages, tools=None: captured.append(list(messages)) or {"role": "assistant", "content": "已记住"})
+    config = {"model": {"endpoint": "https://api.example/v1", "model": "m"}, "workspace": "workspace"}
+    first = daemon.handle_instruction(config, tmp_path, {"instruction": "我的项目叫 OPA", "body": "我的项目叫 OPA"})
+    assert first == "已记住"
+    assert "回复简洁" in captured[0][0]["content"] and "用户偏好中文" in captured[0][0]["content"]
+    daemon.handle_instruction(config, tmp_path, {"instruction": "项目叫什么", "body": "项目叫什么"})
+    roles = [message["role"] for message in captured[1]]
+    assert roles == ["system", "user", "assistant", "user"]
+    assert captured[1][1]["content"].endswith("我的项目叫 OPA")
+    assert captured[1][-1]["content"].endswith("项目叫什么")
