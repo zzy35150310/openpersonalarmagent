@@ -25,6 +25,7 @@ BUNDLE_FILES = (
     "runtime/cloud/__init__.py",
     "runtime/cloud/agent_daemon.py",
     "runtime/cloud/supervisor.py",
+    "runtime/cloud/tasks.py",
 )
 
 
@@ -144,7 +145,7 @@ def deploy_worker(config: dict[str, Any], worker_config: dict[str, Any], state_d
     # 先在独立暂存目录解压、编译，校验通过前不动正在运行的版本。
     proc = cloud_lib.run_ssh(
         config,
-        f"cd {directory} && rm -rf .opa-staging && mkdir .opa-staging && tar -xzf opa-cloud-bundle.tar.gz -C .opa-staging && rm -f opa-cloud-bundle.tar.gz && python3 -m py_compile .opa-staging/runtime/cloud/agent_daemon.py .opa-staging/runtime/cloud/supervisor.py .opa-staging/runtime/channels/email_relay.py && echo OPA_EXTRACT_OK",
+        f"cd {directory} && rm -rf .opa-staging && mkdir .opa-staging && tar -xzf opa-cloud-bundle.tar.gz -C .opa-staging && rm -f opa-cloud-bundle.tar.gz && python3 -m py_compile .opa-staging/runtime/cloud/agent_daemon.py .opa-staging/runtime/cloud/supervisor.py .opa-staging/runtime/cloud/tasks.py .opa-staging/runtime/channels/email_relay.py && echo OPA_EXTRACT_OK",
         timeout=60,
         state_dir=state_dir,
     )

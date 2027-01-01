@@ -23,7 +23,7 @@ def test_bundle_contains_worker_and_dir_expr():
     assert len(bundle) > 5000
     with tarfile.open(fileobj=io.BytesIO(bundle), mode="r:gz") as archive:
         names = set(archive.getnames())
-    assert {"runtime/cloud/agent_daemon.py", "runtime/cloud/supervisor.py", "runtime/cloud/__init__.py", "runtime/channels/email_relay.py", "runtime/channels/__init__.py"} <= names
+    assert {"runtime/cloud/agent_daemon.py", "runtime/cloud/supervisor.py", "runtime/cloud/tasks.py", "runtime/cloud/__init__.py", "runtime/channels/email_relay.py", "runtime/channels/__init__.py"} <= names
     assert deploy_lib.remote_dir_expr("~/opa-cloud") == '"$HOME"/opa-cloud'
     assert deploy_lib.remote_dir_expr("/opt/opa cloud") == "'/opt/opa cloud'"
 

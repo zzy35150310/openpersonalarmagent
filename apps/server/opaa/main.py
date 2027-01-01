@@ -35,6 +35,7 @@ from packages.protocol.node import NodeHeartbeat, NodeReport, NodeTaskCreate, No
 from runtime.nodes.registry import choose_node, is_fresh, new_node_token, new_pairing_code, token_hash, token_matches
 from runtime.nodes import ssh_cloud as cloud_lib
 from runtime.nodes import cloud_deploy as cloud_deploy_lib
+from runtime.nodes import cloud_sync as cloud_sync_lib
 from runtime.channels import email_relay as email_lib
 from runtime.nodes.workspace_snapshots import file_changes as node_file_changes, read_workspace as read_node_workspace
 from runtime.sandbox.docker import DockerSandbox, SandboxUnavailable
@@ -261,6 +262,7 @@ def initialize() -> None:
         CREATE TABLE IF NOT EXISTS agent_mcp_servers (agent_id TEXT NOT NULL, server_id TEXT NOT NULL, name TEXT NOT NULL, command TEXT NOT NULL, args TEXT NOT NULL, env_refs TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(agent_id,server_id));
         CREATE TABLE IF NOT EXISTS memories (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS node_tasks (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, node_id TEXT, preferred_node TEXT NOT NULL, required_capabilities TEXT NOT NULL, instruction TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, result TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, task_type TEXT NOT NULL DEFAULT 'instruction', workspace_id TEXT, command TEXT, network INTEGER NOT NULL DEFAULT 0, timeout INTEGER NOT NULL DEFAULT 120);
+        CREATE TABLE IF NOT EXISTS cloud_tasks (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL DEFAULT '', source TEXT NOT NULL, instruction TEXT NOT NULL, status TEXT NOT NULL, owner TEXT NOT NULL DEFAULT '', reply_to TEXT NOT NULL DEFAULT '', subject TEXT NOT NULL DEFAULT '', response TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', notified INTEGER NOT NULL DEFAULT 0, mirrored INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS plugins (id TEXT PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', author TEXT NOT NULL DEFAULT '', homepage TEXT NOT NULL DEFAULT '', source_url TEXT NOT NULL DEFAULT '', format TEXT NOT NULL DEFAULT 'skills', manifest TEXT NOT NULL DEFAULT '{}', installed_at TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_plugins (agent_id TEXT NOT NULL, plugin_id TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY(agent_id, plugin_id));
         """)
@@ -320,12 +322,13 @@ async def lifespan(_: FastAPI):
     load_providers()
     relay_task = asyncio.create_task(email_relay_loop())
     official_relay_task = asyncio.create_task(official_relay_loop())
+    cloud_sync_task = asyncio.create_task(cloud_continuity_loop())
     try:
         yield
     finally:
-        for task in (relay_task, official_relay_task):
+        for task in (relay_task, official_relay_task, cloud_sync_task):
             task.cancel()
-        for task in (relay_task, official_relay_task):
+        for task in (relay_task, official_relay_task, cloud_sync_task):
             try:
                 await task
             except (asyncio.CancelledError, Exception):
@@ -480,6 +483,8 @@ EMAIL_RELAY_RUNTIME: dict[str, Any] = {"running": False, "last_checked_at": "", 
 EMAIL_POLL_LOCK = asyncio.Lock()
 OFFICIAL_RELAY_RUNTIME: dict[str, Any] = {"running": False, "desktop_online": False, "last_checked_at": "", "last_error": "", "last_command": "", "processed_total": 0}
 OFFICIAL_RELAY_LOCK = asyncio.Lock()
+CLOUD_SYNC_RUNTIME: dict[str, Any] = {"running": False, "last_sync_at": "", "last_error": "", "received_total": 0, "completed_local": 0, "mirrored_results": 0}
+CLOUD_SYNC_LOCK = asyncio.Lock()
 MAX_TOOL_ROUNDS = 10
 MAX_TOOL_RESULT_CHARS = 24000
 
@@ -1097,7 +1102,31 @@ async def local_desktop_screenshot(agent_id: str) -> dict[str, Any]:
 
 @app.get("/api/cloud/status")
 def cloud_status() -> dict[str, Any]:
-    return cloud_lib.public_status(cloud_lib.load_config(cloud_config_path()))
+    status = cloud_lib.public_status(cloud_lib.load_config(cloud_config_path()))
+    status["sync"] = dict(CLOUD_SYNC_RUNTIME)
+    with connect() as db:
+        rows = db.execute("SELECT status,COUNT(*) AS count FROM cloud_tasks GROUP BY status").fetchall()
+    status["task_counts"] = {row["status"]: row["count"] for row in rows}
+    return status
+
+
+@app.get("/api/cloud/tasks")
+def cloud_tasks_list() -> dict[str, Any]:
+    with connect() as db:
+        rows = db.execute("SELECT * FROM cloud_tasks ORDER BY updated_at DESC,id DESC LIMIT 30").fetchall()
+    tasks = []
+    for row in rows:
+        item = dict(row)
+        item["notified"] = bool(item["notified"])
+        item["mirrored"] = bool(item["mirrored"])
+        tasks.append(item)
+    return {"tasks": tasks, "sync": dict(CLOUD_SYNC_RUNTIME)}
+
+
+@app.post("/api/cloud/sync")
+async def cloud_sync_now() -> dict[str, Any]:
+    result = await run_cloud_sync_once(manual=True)
+    return {**result, "runtime": dict(CLOUD_SYNC_RUNTIME)}
 
 
 @app.post("/api/cloud/health")
@@ -1124,6 +1153,9 @@ async def cloud_health() -> dict[str, Any]:
         worker_status = live.get("status") or {}
         deploy["worker_message"] = worker_status.get("message") or deploy.get("worker_message") or ""
         deploy["email_configured"] = bool(worker_status.get("email_configured"))
+        deploy["local_online"] = bool(worker_status.get("local_online"))
+        deploy["pending_tasks"] = int(worker_status.get("pending_tasks") or 0)
+        deploy["recovered_total"] = int(worker_status.get("recovered_total") or 0)
         config["deploy"] = deploy
         cloud_lib.save_config(cloud_config_path(), config)
         await emit(None, "cloud.health", {"running": live["worker_running"], "supervisor_running": live["supervisor_running"]})
@@ -1132,7 +1164,7 @@ async def cloud_health() -> dict[str, Any]:
         deploy.update({"health_checked_at": now(), "health_error": str(exc)[:300], "worker_running": False, "supervisor_running": False})
         config["deploy"] = deploy
         cloud_lib.save_config(cloud_config_path(), config)
-    return cloud_lib.public_status(config)
+    return cloud_status()
 
 
 @app.post("/api/cloud/connect")
@@ -1153,7 +1185,7 @@ async def cloud_connect(body: CloudConnect) -> dict[str, Any]:
     config["deploy"] = deploy_info
     cloud_lib.save_config(cloud_config_path(), config)
     await emit(None, "cloud.connected", {"host": config["host"], "hostname": config.get("hostname", ""), "deploy": deploy_info})
-    return cloud_lib.public_status(config)
+    return cloud_status()
 
 
 @app.post("/api/cloud/deploy")
@@ -1172,7 +1204,7 @@ async def cloud_deploy_now() -> dict[str, Any]:
     config["deploy"] = info
     cloud_lib.save_config(cloud_config_path(), config)
     await emit(None, "cloud.deployed", info)
-    return cloud_lib.public_status(config)
+    return cloud_status()
 
 
 @app.delete("/api/cloud/connect")
@@ -1474,6 +1506,181 @@ async def execute_remote_instruction(instruction: str, agent_id: str = "", provi
         return False, f"任务执行失败：{type(exc).__name__}: {str(exc)[:240]}"
 
 
+def remote_execution_target() -> tuple[str, str]:
+    """选择手机任务默认进入的同一个 Agent 与模型，不创建额外的云端人格。"""
+    email_cfg = email_lib.load_config(email_config_path()) or {}
+    relay_cfg = load_official_relay_config()
+    agent_id = str(email_cfg.get("agent_id") or relay_cfg.get("agent_id") or "").strip()
+    provider_id = str(email_cfg.get("provider_id") or relay_cfg.get("provider_id") or "").strip()
+    if not agent_id:
+        with connect() as db:
+            row = db.execute("SELECT id FROM agents ORDER BY created_at DESC LIMIT 1").fetchone()
+        agent_id = row["id"] if row else ""
+    if provider_id not in providers:
+        provider_id = next(iter(providers), "")
+    return agent_id, provider_id
+
+
+def build_shared_context(agent_id: str) -> dict[str, Any]:
+    if not agent_id:
+        return {"memories": [], "history": []}
+    memories = [{"content": row["content"], "created_at": row["created_at"]} for row in agent_memories(agent_id, 50)]
+    with connect() as db:
+        rows = db.execute("SELECT role,content FROM conversation_messages WHERE agent_id=? AND role IN ('user','assistant') ORDER BY id DESC LIMIT 12", (agent_id,)).fetchall()
+    history = [{"role": row["role"], "content": str(row["content"] or "")[:6000]} for row in reversed(rows)]
+    return {"agent_id": agent_id, "memories": memories, "history": history, "updated_at": now()}
+
+
+def upsert_cloud_task(task: dict[str, Any], mirrored: bool | None = None) -> None:
+    task_id = str(task.get("task_id") or task.get("id") or "")
+    if not task_id:
+        return
+    with connect() as db:
+        db.execute(
+            "INSERT INTO cloud_tasks(id,agent_id,source,instruction,status,owner,reply_to,subject,response,error,notified,mirrored,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET agent_id=excluded.agent_id,status=excluded.status,owner=excluded.owner,"
+            "response=excluded.response,error=excluded.error,notified=excluded.notified,mirrored=excluded.mirrored,updated_at=excluded.updated_at",
+            (
+                task_id, str(task.get("agent_id") or ""), str(task.get("source") or "email"),
+                str(task.get("instruction") or "")[:16000], str(task.get("status") or "pending"),
+                str(task.get("owner") or task.get("executor") or ""), str(task.get("reply_to") or ""),
+                str(task.get("subject") or ""), str(task.get("response") or "")[:24000], str(task.get("error") or "")[:1000],
+                int(bool(task.get("notified"))), int(bool(task.get("mirrored"))) if mirrored is None else int(mirrored),
+                str(task.get("created_at") or now()), str(task.get("updated_at") or now()),
+            ),
+        )
+
+
+def mirror_cloud_result(result: dict[str, Any]) -> bool:
+    """把云端结果写回同一 Agent；cloud_tasks.mirrored 保证重启后不重复插入。"""
+    task_id = str(result.get("task_id") or "")
+    with connect() as db:
+        existing = db.execute("SELECT mirrored FROM cloud_tasks WHERE id=?", (task_id,)).fetchone()
+    if existing and existing["mirrored"]:
+        return False
+    agent_id = str(result.get("agent_id") or "").strip()
+    if not agent_id:
+        agent_id, _provider = remote_execution_target()
+    if not agent_id:
+        upsert_cloud_task(result, mirrored=False)
+        return False
+    try:
+        agent_row(agent_id)
+    except HTTPException:
+        upsert_cloud_task(result, mirrored=False)
+        return False
+    if not result.get("local_saved"):
+        save_message(agent_id, "user", str(result.get("instruction") or ""), {"cloud_task_id": task_id, "source": result.get("source") or "email", "location": "cloud"})
+        save_message(agent_id, "assistant", str(result.get("response") or result.get("error") or ""), {"cloud_task_id": task_id, "executor": result.get("executor") or "cloud", "error": bool(result.get("error"))})
+    upsert_cloud_task({**result, "agent_id": agent_id}, mirrored=True)
+    return True
+
+
+async def execute_shared_task_locally(task: dict[str, Any]) -> tuple[bool, str, str, str]:
+    agent_id, provider_id = remote_execution_target()
+    instruction = str(task.get("instruction") or "").strip() or "请处理这封手机指令。"
+    item = task.get("item") or {}
+    attachments = item.get("attachments") or []
+    if attachments and agent_id:
+        agent = agent_row(agent_id)
+        inbox = WORKSPACE_ROOT / agent["workspace"] / "inbox"
+        inbox.mkdir(parents=True, exist_ok=True)
+        saved: list[str] = []
+        for attachment in attachments[:12]:
+            try:
+                raw = base64.b64decode(str(attachment.get("data_base64") or ""), validate=True)
+                safe = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+", "_", Path(str(attachment.get("filename") or "attachment.bin")).name)[:80] or "attachment.bin"
+                target = inbox / f"{task['task_id']}-{safe}"
+                target.write_bytes(raw)
+                saved.append(f"inbox/{target.name}")
+            except (ValueError, OSError):
+                continue
+        if saved:
+            instruction += "\n\n（手机附件已同步到本地工作区：" + "、".join(saved) + "）"
+    ok, reply = await execute_remote_instruction(instruction[:16000], agent_id, provider_id)
+    return ok, reply, agent_id, provider_id
+
+
+async def run_cloud_sync_once(manual: bool = False) -> dict[str, Any]:
+    if CLOUD_SYNC_LOCK.locked():
+        if manual:
+            raise HTTPException(409, "正在同步接力任务，请稍等")
+        return {"message": "正在同步"}
+    config = cloud_lib.load_config(cloud_config_path())
+    if not config or not config.get("connected"):
+        if manual:
+            raise HTTPException(400, "还没有连接云服务器")
+        return {"synced": False}
+    async with CLOUD_SYNC_LOCK:
+        CLOUD_SYNC_RUNTIME["running"] = True
+        try:
+            agent_id, provider_id = remote_execution_target()
+            accepting = bool(agent_id and provider_id)
+            heartbeat = {"online": True, "accepting_tasks": accepting, "at": now(), "agent_id": agent_id, "instance_id": "local-office"}
+            shared = build_shared_context(agent_id)
+            snapshot = await asyncio.to_thread(cloud_sync_lib.sync_round, config, heartbeat, shared, ROOT / "state")
+            pending = snapshot.get("pending") or []
+            results = snapshot.get("results") or []
+            for task in pending:
+                upsert_cloud_task(task)
+            mirrored = 0
+            for result in results:
+                if mirror_cloud_result(result):
+                    mirrored += 1
+                if result.get("notified"):
+                    with connect() as db:
+                        row = db.execute("SELECT mirrored FROM cloud_tasks WHERE id=?", (str(result.get("task_id") or ""),)).fetchone()
+                    if row and row["mirrored"]:
+                        await asyncio.to_thread(cloud_sync_lib.acknowledge_result, config, str(result["task_id"]), ROOT / "state")
+            CLOUD_SYNC_RUNTIME["received_total"] = int(CLOUD_SYNC_RUNTIME.get("received_total") or 0) + len(pending)
+            CLOUD_SYNC_RUNTIME["mirrored_results"] = int(CLOUD_SYNC_RUNTIME.get("mirrored_results") or 0) + mirrored
+
+            completed = 0
+            if accepting:
+                for task in pending[:2]:
+                    claimed = await asyncio.to_thread(cloud_sync_lib.claim_remote_task, config, task, ROOT / "state")
+                    if not claimed:
+                        continue
+                    upsert_cloud_task(claimed)
+                    await emit(agent_id, "cloud.task_claimed", {"task_id": claimed["task_id"], "owner": "local"})
+                    ok, reply, task_agent_id, _provider = await execute_shared_task_locally(claimed)
+                    result = await asyncio.to_thread(
+                        cloud_sync_lib.finish_local_task, config, claimed, reply,
+                        ok=ok, agent_id=task_agent_id, error="" if ok else reply, state_dir=ROOT / "state",
+                    )
+                    upsert_cloud_task(result, mirrored=True)
+                    completed += 1
+                    CLOUD_SYNC_RUNTIME["completed_local"] = int(CLOUD_SYNC_RUNTIME.get("completed_local") or 0) + 1
+                    await emit(task_agent_id, "cloud.task_finished", {"task_id": claimed["task_id"], "owner": "local", "ok": ok})
+            CLOUD_SYNC_RUNTIME["last_sync_at"] = now()
+            CLOUD_SYNC_RUNTIME["last_error"] = "" if accepting else "本地尚未配置可接任务的 Agent 和模型，任务将由云端处理"
+            return {"synced": True, "pending": len(pending), "results": len(results), "mirrored": mirrored, "completed_local": completed, "accepting_tasks": accepting}
+        except Exception as exc:
+            CLOUD_SYNC_RUNTIME["last_error"] = str(exc)[:400]
+            if manual:
+                if isinstance(exc, HTTPException):
+                    raise
+                raise HTTPException(400, str(exc)) from exc
+            return {"synced": False, "error": str(exc)[:400]}
+        finally:
+            CLOUD_SYNC_RUNTIME["running"] = False
+
+
+async def cloud_continuity_loop() -> None:
+    await asyncio.sleep(6)
+    while True:
+        config = cloud_lib.load_config(cloud_config_path())
+        if config and config.get("connected") and (config.get("deploy") or {}).get("deployed"):
+            try:
+                await run_cloud_sync_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                CLOUD_SYNC_RUNTIME["last_error"] = str(exc)[:400]
+        await asyncio.sleep(20)
+
+
 async def poll_official_relay_once(manual: bool = False) -> dict[str, Any]:
     """轮询一次官方服务器：心跳 + 取下一条指令 + 执行 + 回传结果。"""
     if OFFICIAL_RELAY_LOCK.locked():
@@ -1507,7 +1714,11 @@ async def poll_official_relay_once(manual: bool = False) -> dict[str, Any]:
                 text = str(command.get("text") or "").strip()
                 command_id = command.get("id")
                 await emit(None, "relay.command_received", {"id": command_id, "text": text[:200]})
+                relay_task_id = uuid.uuid5(uuid.NAMESPACE_URL, "opa-relay:" + str(command_id)).hex[:24]
+                relay_agent_id = str(config.get("agent_id") or remote_execution_target()[0])
+                upsert_cloud_task({"task_id": relay_task_id, "agent_id": relay_agent_id, "source": "official_relay", "instruction": text, "status": "running", "owner": "local", "created_at": now(), "updated_at": now()})
                 ok, reply = await execute_remote_instruction(text, str(config.get("agent_id") or ""), str(config.get("provider_id") or ""))
+                upsert_cloud_task({"task_id": relay_task_id, "agent_id": relay_agent_id, "source": "official_relay", "instruction": text, "status": "done" if ok else "failed", "owner": "local", "response": reply, "error": "" if ok else reply, "notified": True, "created_at": now(), "updated_at": now()}, mirrored=True)
                 result = await client.post(
                     url + "/api/agent/result",
                     headers=headers,

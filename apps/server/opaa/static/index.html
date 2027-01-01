@@ -608,7 +608,10 @@ pre.approval-args{margin:8px 0 0;max-height:190px;overflow:auto;background:var(-
         <p class="settings-desc" style="margin-top:12px">直接从这台电脑用 SSH 连接云服务器，不需要 Docker 或公网访问本机。连接后会自动部署 OPA 云端守护进程。</p>
         <div class="setting-row"><span>云服务器状态</span><b id="cloudSettingsStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">检查中…</b></div>
         <div class="setting-row"><span>云端 OPA 部署</span><b id="cloudDeployStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">未部署</b></div>
-        <div class="setting-actions"><button onclick="openCloudModal()">连接 / 修改云服务器</button><button class="primary" onclick="syncCloudDeploy()">一键部署 / 更新云端</button><button onclick="checkCloudHealth()">检查真实心跳</button><button class="quiet danger" onclick="disconnectCloud()">断开云服务器</button></div>
+        <div class="setting-row"><span>办公室 / 家里接力</span><b id="cloudSyncStatus" style="font-weight:500;font-size:12px;text-align:right;max-width:70%">等待同步</b></div>
+        <div class="setting-actions"><button onclick="openCloudModal()">连接 / 修改云服务器</button><button class="primary" onclick="syncCloudDeploy()">一键部署 / 更新云端</button><button onclick="checkCloudHealth()">检查真实心跳</button><button onclick="syncCloudNow()">同步接力任务</button><button class="quiet danger" onclick="disconnectCloud()">断开云服务器</button></div>
+        <p class="settings-desc" style="margin:14px 0 8px">本地在线时由本地接管，离线后由云端接管；同一任务只会认领一次，结果回到同一个 Agent。</p>
+        <div id="cloudTaskList" class="event-list" style="max-height:180px"><div class="empty">暂无接力任务</div></div>
       </details>
       <details style="margin-top:20px">
         <summary style="cursor:pointer;font-weight:600">高级：配对其他执行节点</summary>
@@ -1095,7 +1098,7 @@ let cloudStatus={configured:false,connected:false};
 let cloudFirstRun=false;
 function updateCloudUI(info){
   cloudStatus=info||cloudStatus;
-  const pill=document.querySelector('#cloudPill'),pillText=document.querySelector('#cloudPillText'),statusBox=document.querySelector('#cloudSettingsStatus'),deployBox=document.querySelector('#cloudDeployStatus');
+  const pill=document.querySelector('#cloudPill'),pillText=document.querySelector('#cloudPillText'),statusBox=document.querySelector('#cloudSettingsStatus'),deployBox=document.querySelector('#cloudDeployStatus'),syncBox=document.querySelector('#cloudSyncStatus');
   const on=!!(cloudStatus.configured&&cloudStatus.connected);
   const dep=cloudStatus.deploy||{};
   const deployOn=!!(on&&dep.deployed&&dep.worker_running!==false);
@@ -1109,14 +1112,38 @@ function updateCloudUI(info){
       if(dep.auto_restart)parts.push('崩溃自动拉起');
       if(dep.keepalive_installed)parts.push('开机/定时自愈');
       if(dep.last_heartbeat)parts.push('心跳 '+new Date(dep.last_heartbeat).toLocaleTimeString());
-      if(Number(dep.processed_total)>0)parts.push('已处理 '+dep.processed_total+' 条');
+      if(Number(dep.processed_total)>0)parts.push('云端已处理 '+dep.processed_total+' 条');
+      if(dep.local_online)parts.push('本地办公室接管中');
+      if(Number(dep.pending_tasks)>0)parts.push('待接力 '+dep.pending_tasks+' 条');
       if(Number(dep.restart_count)>0)parts.push('自动恢复 '+dep.restart_count+' 次');
       deployBox.textContent=parts.join(' · ');
       deployBox.title=(dep.worker_message||'')+(dep.health_error?'\n'+dep.health_error:'');
     }else deployBox.textContent='部署失败'+(dep.message?'：'+dep.message:'');
   }
+  const sync=cloudStatus.sync||{},counts=cloudStatus.task_counts||{};
+  if(syncBox){
+    if(sync.running)syncBox.textContent='正在交换任务、记忆与结果…';
+    else if(sync.last_error)syncBox.textContent='接力提示：'+sync.last_error;
+    else if(sync.last_sync_at)syncBox.textContent='接力正常 · 本地完成 '+(sync.completed_local||0)+' · 回传 '+(sync.mirrored_results||0)+' · 待办 '+(counts.pending||0);
+    else syncBox.textContent=on?'等待首次接力同步':'连接并部署后自动接力';
+    syncBox.style.color=sync.last_error?'var(--danger)':'';
+  }
 }
-async function refreshCloudStatus(){try{const info=await api('/api/cloud/status');updateCloudUI(info);return info}catch(e){return cloudStatus}}
+async function loadCloudTasks(){
+  const box=document.querySelector('#cloudTaskList');if(!box)return;
+  try{
+    const data=await api('/api/cloud/tasks'),items=data.tasks||[];
+    if(!items.length){box.innerHTML='<div class="empty">暂无接力任务；用手机发送 OPA 邮件后会出现在这里</div>';return}
+    const labels={pending:'等待接管',running:'执行中',done:'已完成',failed:'失败'},owners={local:'本地办公室',cloud:'云端家里'};
+    box.innerHTML=items.slice(0,12).map(task=>`<div class="event"><b>${esc(labels[task.status]||task.status)} · ${esc(owners[task.owner]||'待分配')}</b><br>${esc((task.instruction||'').slice(0,70))}<time>${task.source==='official_relay'?'手机中继':'远程邮箱'} · ${task.notified?'已通知':'待通知'}${task.mirrored?' · 已回到同一对话':''}</time></div>`).join('');
+  }catch(e){box.innerHTML='<div class="empty">'+esc(e.message)+'</div>'}
+}
+async function syncCloudNow(){
+  if(!cloudStatus.configured)return toast('请先连接云服务器');
+  const box=document.querySelector('#cloudSyncStatus');if(box)box.textContent='正在同步接力任务…';
+  try{const result=await api('/api/cloud/sync',{method:'POST'});toast(`接力完成：本地处理 ${result.completed_local||0} 条，回传 ${result.mirrored||0} 条`,4000);await refreshCloudStatus();await loadCloudTasks()}catch(e){toast(e.message,4200);await refreshCloudStatus()}
+}
+async function refreshCloudStatus(){try{const info=await api('/api/cloud/status');updateCloudUI(info);if(document.querySelector('#pane-computers.active'))loadCloudTasks();return info}catch(e){return cloudStatus}}
 async function checkCloudHealth(){
   const box=document.querySelector('#cloudDeployStatus');if(box)box.textContent='正在通过 SSH 检查云端真实心跳…';
   try{const info=await api('/api/cloud/health',{method:'POST'});updateCloudUI(info);const d=info.deploy||{};toast(d.health_error?'云端状态已更新：'+d.health_error:(d.worker_running?'云端 OPA 在线，自动恢复正常':'云端进程离线，请点「一键部署 / 更新云端」恢复'),4200);return info}catch(e){toast(e.message,4200);if(box)box.textContent='健康检查失败：'+e.message;return null}

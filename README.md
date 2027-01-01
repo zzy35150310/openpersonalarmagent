@@ -10,6 +10,8 @@ Open Personal Agent 是面向个人使用的开源智能体运行与管理环境
 ## 功能亮点
 
 - **一键部署云电脑**：首次启动或「电脑与文件 → 云服务器 SSH」只需服务器地址、SSH 用户名和密码；自动上传、语法校验、切换版本并启动云端 OPA。支持单实例锁、崩溃自动重启、双心跳、真实健康检查；服务器提供 cron 时还会安装开机恢复与每两分钟自愈，断开时自动清理。
+- **同一个 AI 无缝接力**（0.1.4）：手机任务进入统一收件箱；本地在线且可执行时原子认领并接管，本地离线后云端接管。执行租约避免重复执行，掉线任务可恢复；长期记忆、最近对话和结果双向接续，云端结果回写原来的 Agent。
+- **远程邮箱与人格文件**：QQ / 163 / 126 / Gmail / Outlook 通用 IMAP / SMTP；云端保留 `SOUL.md`、`USER.md`、`MEMORY.md` 和最近邮件历史。远程邮箱配置与执行模型独立保存，普通状态接口不回显授权码。
 - **GitHub 绑定**：设置 → 插件里粘贴 GitHub Token 后，可查看仓库/Issue、创建 Issue，并管理 GitHub Codespaces 免费云电脑。
 - **内置插件**：GitHub、Computer Use（本机桌面操作）、Pi 提示词优化，默认启用，可停用不可卸载。
 - **AGENTS.md**：设置 → AGENTS.md 可直接编辑全局指令；每个 Agent 工作区中的 AGENTS.md 只对该 Agent 生效。
@@ -39,7 +41,7 @@ API 文档：`http://127.0.0.1:8000/docs`
 `packaging/macos/build_dmg.sh` 会生成独立的 `Open Personal Agent.app`（常用名 Open-Pagent，Swift + WKWebView 壳应用，内置 PyInstaller 打包的控制面服务与 `node` 子命令）并制作 DMG 安装包：安装窗口带背景图与使用提示，App 与 `Applications` 快捷方式按固定位置排布，卷和 App 均带图标。
 
 ```bash
-packaging/macos/build_dmg.sh "$HOME/Desktop/Open-Pagent-0.1.3-macOS-arm64.dmg"
+packaging/macos/build_dmg.sh "$HOME/Desktop/Open-Pagent-0.1.4-macOS-arm64.dmg"
 ```
 
 打开 DMG 后将 `Open Personal Agent.app` 拖入 `Applications` 即可。双击启动后 App 会自动拉起内置服务（默认 `http://127.0.0.1:8000`，端口占用时顺延到 8001 等）并在窗口内打开工作台，退出 App 时自动结束内置服务。应用数据保存在 `~/Library/Application Support/OPAA`，服务日志位于 `~/Library/Logs/OPAA/server.log`。安装包为 ad-hoc 签名，若首次打开提示无法验证开发者，请在 `Open Personal Agent` 上点右键 → 打开。菜单「工具」→「显示本地节点命令」可查看用内置二进制启用本地节点（桌面截图/控制）的方法。

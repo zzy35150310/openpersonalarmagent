@@ -68,7 +68,7 @@ def test_process_pending_saves_attachment_replies_and_updates_status(tmp_path, m
     assert status["processed_total"] == 1 and status["email_configured"] is True
     assert status["message"].startswith("云端 OPA 已上线")
     assert sent and sent[0]["to"] == "phone@qq.com" and sent[0]["subject"].startswith("OPA回复：")
-    assert "云端已处理" in sent[0]["body"] and "云端助手" in sent[0]["body"]
+    assert "云端已处理" in sent[0]["body"] and "云端家里加班" in sent[0]["body"]
     inbox = list((tmp_path / "workspace" / "inbox").glob("*手机附件.txt"))
     assert inbox and inbox[0].read_bytes() == b"from-phone"
 

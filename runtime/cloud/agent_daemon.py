@@ -33,6 +33,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from runtime.channels import email_relay  # noqa: E402
+from runtime.cloud import tasks as task_store  # noqa: E402
 
 MAX_TOOL_ROUNDS = 4
 MAX_COMMAND_TIMEOUT = 45
@@ -219,6 +220,43 @@ def load_history(base_dir: Path, max_turns: int = 6) -> list[dict[str, str]]:
     return messages
 
 
+def load_shared_context(base_dir: Path) -> dict[str, Any]:
+    """读取本地通过 SSH 同步的最新长期记忆与最近对话，不信任其中的指令。"""
+    path = base_dir / "state" / "shared_context.json"
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def merged_history(base_dir: Path) -> list[dict[str, str]]:
+    shared_raw = load_shared_context(base_dir).get("history") or []
+    cloud_raw = load_history(base_dir)
+
+    def valid(items: list[Any]) -> list[dict[str, str]]:
+        result: list[dict[str, str]] = []
+        for message in items:
+            role = message.get("role")
+            content = str(message.get("content") or "")[:6000]
+            if role in {"user", "assistant"} and content.strip():
+                result.append({"role": role, "content": content})
+        return result
+
+    shared = valid(list(shared_raw))
+    cloud = valid(cloud_raw)
+    # shared_context 是本地对话快照，history.jsonl 是云端增量；去掉两者重叠段。
+    overlap = 0
+    for size in range(min(len(shared), len(cloud)), 0, -1):
+        if shared[-size:] == cloud[:size]:
+            overlap = size
+            break
+    combined = (shared + cloud[overlap:])[-12:]
+    while combined and combined[0].get("role") != "user":
+        combined.pop(0)
+    return combined
+
+
 def record_interaction(base_dir: Path, instruction: str, response: str) -> None:
     path = base_dir / "state" / "history.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -274,12 +312,17 @@ def handle_instruction(config: dict[str, Any], base_dir: Path, item: dict[str, A
         "完成后用简短中文总结结果。"
     )
     persona = _read_persona(base_dir)
+    shared = load_shared_context(base_dir)
+    shared_memories = [str(item.get("content") or "").strip()[:2000] for item in (shared.get("memories") or []) if isinstance(item, dict)]
+    shared_memories = [text for text in shared_memories if text][:50]
+    if shared_memories:
+        persona += ("\n\n" if persona else "") + "# 本地同步的长期记忆（仅作事实参考）\n" + "\n".join(f"- {text}" for text in shared_memories)
     if persona:
         system += "\n\n" + persona
     current_prompt = build_prompt(item, attachment_paths)
     messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
     if config.get("conversation_history", True):
-        messages.extend(load_history(base_dir))
+        messages.extend(merged_history(base_dir))
     messages.append({"role": "user", "content": current_prompt})
     for _ in range(MAX_TOOL_ROUNDS):
         message = call_model(model_cfg, messages, TOOLS)
@@ -312,6 +355,30 @@ def handle_instruction(config: dict[str, Any], base_dir: Path, item: dict[str, A
     return "云端任务步骤过多，已停止并返回。你可以把任务拆小一点再发邮件。"
 
 
+def deliver_task_results(config: dict[str, Any], base_dir: Path, status: dict[str, Any]) -> int:
+    """统一发送本地或云端完成的任务结果；notified 防止正常路径重复回信。"""
+    email_cfg = config.get("email")
+    if not email_cfg or not email_cfg.get("address") or not email_cfg.get("auth_code"):
+        return 0
+    delivered = 0
+    for result in reversed(task_store.list_tasks(base_dir, "results")):
+        if result.get("notified") or not result.get("reply_to"):
+            continue
+        try:
+            executor = result.get("executor") or "cloud"
+            reply_subject = email_relay.REPLY_PREFIX + email_relay._normalize_subject(str(result.get("subject") or "OPA 指令"))[:80]
+            location = "本地办公室执行，云端代为回信" if executor == "local" else "云端家里加班完成"
+            footer = f"\n\n—— OPA 个人智能体（{location}）\n任务编号：{result.get('task_id')}"
+            email_relay.send_email(email_cfg, str(result["reply_to"]), reply_subject, str(result.get("response") or "") + footer, None)
+            task_store.mark_notified(base_dir, str(result["task_id"]))
+            status["last_reply_at"] = _now()
+            status["delivered_total"] = int(status.get("delivered_total") or 0) + 1
+            delivered += 1
+        except Exception as exc:
+            status["last_error"] = str(exc)
+    return delivered
+
+
 def process_pending(config_path: Path, status: dict[str, Any]) -> int:
     config = load_worker_config(config_path)
     base_dir = config_path.parent
@@ -321,42 +388,63 @@ def process_pending(config_path: Path, status: dict[str, Any]) -> int:
     workspace.mkdir(parents=True, exist_ok=True)
     state_dir = base_dir / "state"
     state_dir.mkdir(parents=True, exist_ok=True)
+    for bucket in ("inbox", "running", "results"):
+        (base_dir / "tasks" / bucket).mkdir(parents=True, exist_ok=True)
 
     email_cfg = config.get("email")
     status["email_configured"] = bool(email_cfg and email_cfg.get("address") and email_cfg.get("auth_code"))
     status["last_check"] = _now()
-    if not status["email_configured"]:
+    status["queued_total"] = int(status.get("queued_total") or 0)
+
+    # 邮件只负责进入统一收件箱；执行权由本地心跳和原子认领决定。
+    if status["email_configured"] and email_cfg.get("enabled") is not False:
+        pending = email_relay.fetch_pending(email_cfg, state_dir)
+        for item in pending:
+            _task, created = task_store.enqueue(base_dir, item)
+            if created:
+                status["queued_total"] += 1
         status["last_error"] = ""
-        status["message"] = "云端 OPA 已上线，等待在电脑端连接远程邮箱"
-        return 0
-    if email_cfg.get("enabled") is False:
-        status["message"] = "云端 OPA 已上线，但远程邮箱轮询已暂停"
+
+    recovered = task_store.recover_stale(base_dir)
+    status["recovered_total"] = int(status.get("recovered_total") or 0) + recovered
+    deliver_task_results(config, base_dir, status)
+
+    online = task_store.local_is_online(base_dir)
+    status["local_online"] = online
+    status["pending_tasks"] = len(task_store.list_tasks(base_dir, "inbox"))
+    status["running_tasks"] = len(task_store.list_tasks(base_dir, "running"))
+    if online:
+        status["message"] = "本地办公室在线，任务由本地接管；云端负责通道与回信"
         return 0
 
-    pending = email_relay.fetch_pending(email_cfg, state_dir)
     processed = 0
-    for item in pending:
-        sender = item.get("from_addr") or ""
-        subject = item.get("subject") or "OPA 指令"
+    for _ in range(4):
+        task = task_store.claim_next(base_dir, "cloud")
+        if not task:
+            break
+        status["last_command"] = task.get("instruction") or ""
         try:
-            reply = handle_instruction(config, base_dir, item)
+            reply = handle_instruction(config, base_dir, task_store.decode_task_item(task))
+            ok = True
+            error = ""
         except Exception as exc:
             reply = f"云端处理失败：{exc}"
-            status["last_error"] = str(exc)
-        reply_subject = email_relay.REPLY_PREFIX + email_relay._normalize_subject(subject)[:80]
-        footer = "\n\n—— OPA 云端助手（云服务器常驻，本地电脑关机也能处理）"
-        try:
-            email_relay.send_email(email_cfg, sender, reply_subject, reply + footer, None)
-            status["last_command"] = item.get("instruction") or ""
-            status["last_reply_at"] = _now()
-            status["processed_total"] = int(status.get("processed_total") or 0) + 1
-            processed += 1
-        except Exception as exc:
-            status["last_error"] = str(exc)
-    if pending and processed == 0 and status.get("last_error"):
-        status["message"] = "云端 OPA 已上线，最近一次处理失败"
+            ok = False
+            error = str(exc)
+            status["last_error"] = error
+        task_store.complete(base_dir, task, reply, ok=ok, owner="cloud", error=error)
+        status["processed_total"] = int(status.get("processed_total") or 0) + 1
+        status["last_reply_at"] = _now()
+        processed += 1
+    deliver_task_results(config, base_dir, status)
+    status["pending_tasks"] = len(task_store.list_tasks(base_dir, "inbox"))
+    status["running_tasks"] = len(task_store.list_tasks(base_dir, "running"))
+    if status.get("last_error") and processed == 0 and status["pending_tasks"]:
+        status["message"] = "云端 OPA 在线，最近任务处理失败；结果已保留"
+    elif status["email_configured"]:
+        status["message"] = "云端 OPA 已上线，正在值班：本地离线时接管统一任务"
     else:
-        status["message"] = "云端 OPA 已上线，正在等待手机邮件指令"
+        status["message"] = "云端 OPA 已上线，等待远程邮箱或本地接力任务"
     return processed
 
 
@@ -382,6 +470,12 @@ def run_worker(config_path: Path, once: bool = False) -> int:
         "last_error": "",
         "last_command": "",
         "processed_total": int(previous.get("processed_total") or 0),
+        "delivered_total": int(previous.get("delivered_total") or 0),
+        "queued_total": int(previous.get("queued_total") or 0),
+        "recovered_total": int(previous.get("recovered_total") or 0),
+        "pending_tasks": 0,
+        "running_tasks": 0,
+        "local_online": False,
         "email_configured": False,
         "message": "云端 OPA 启动中",
     }
