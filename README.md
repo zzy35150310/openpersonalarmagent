@@ -1,6 +1,56 @@
-# Open Personal Agent（Open-Pagent / OPA）
+<div align="center">
+  <img src="docs/assets/opa-header.png" alt="OPA — Open Personal Agent" width="100%">
+  <h1>OPA — Open Personal Agent</h1>
+  <p><strong>One personal AI agent. Desktop office. Cloud overtime. Phone command.</strong></p>
+  <p>An open-source, local-first personal AI agent that keeps working from your phone even when your computer is off.</p>
+  <p>
+    <a href="https://github.com/zzy35150310/openpersonalarmagent/releases/tag/v0.1.4"><img src="https://img.shields.io/badge/Download-macOS%20DMG-00b4ff?style=for-the-badge" alt="Download macOS DMG"></a>
+    <a href="https://github.com/zzy35150310/openpersonalarmagent"><img src="https://img.shields.io/badge/Star-GitHub-1f2a44?style=for-the-badge&logo=github" alt="Star on GitHub"></a>
+    <a href="https://dev.to/hexnomai/show-dev-opa-014-one-personal-ai-agent-that-keeps-working-when-your-computer-is-off-5ak9"><img src="https://img.shields.io/badge/Read-DEV%20post-0a0a0a?style=for-the-badge&logo=devdotto" alt="Read DEV post"></a>
+  </p>
+</div>
 
-Open Personal Agent. One Agent. Every Device. Your Own Intelligence.
+## The 20-second version
+
+Your laptop is the **office**. A small cloud VPS is the **overtime desk**. Your phone is the **chat window**.
+
+- Local OPA is online → phone messages are handled locally.
+- Local OPA is offline → the cloud worker takes over the same Agent and replies from the cloud.
+- Your laptop comes back → the cloud result is mirrored into the same local Agent conversation, with the same memory and persona files.
+
+![OPA flow: phone → cloud → desktop](docs/assets/opa-flow.gif)
+
+## Quick start
+
+### Download the app (macOS arm64)
+
+[**Download OPA 0.1.4 for macOS**](https://github.com/zzy35150310/openpersonalarmagent/releases/tag/v0.1.4) — DMG, ad-hoc signed. Right-click → Open on first launch.
+
+### Run from source
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -e '.[dev]'
+uvicorn apps.server.opaa.main:app --reload
+```
+
+Open `http://127.0.0.1:8000/docs` for the API, or use the desktop app. Source runs keep state in `state/opaa.db`; the macOS app keeps app data in `~/Library/Application Support/OPAA`.
+
+## What's new in 0.1.4
+
+- **Cloud takeover for offline computers** — phone relay tasks are claimed by the cloud worker only when the local node is offline.
+- **Same Agent, same conversation** — cloud results are mirrored back into the original local Agent with its memory and persona files.
+- **One-click cloud deploy** — only server address, SSH user, and password; the rest is automatic.
+- **Mobile relay page** — starts polling immediately after the token is pasted, with cache disabled.
+- **Email fallback** — EmailJS over HTTPS for hosts where outbound SMTP is blocked.
+- **Agent selection** — the desktop UI remembers the selected Agent and defaults to the one bound to the phone/cloud relay.
+
+**Honest status:** the macOS arm64 DMG is the tested build for 0.1.4. Windows and Android packages come from the earlier release and still need testers. Two local computers sharing one cloud workspace is not supported yet.
+
+---
+
+## 中文详细介绍
 
 **大名：Open Personal Agent；常用名：Open-Pagent；短名：OPA。**
 
